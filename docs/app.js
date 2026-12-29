@@ -55,7 +55,7 @@ function send(path, fn) {
     finally { free(); }
   }).then(() => {
     const n = pend.get(path) - 1;
-    if (n) pend.set(path, n); else { pend.delete(path); chain.delete(path); reconcile(); }
+    if (n) pend.set(path, n); else { pend.delete(path); chain.delete(path); path.split('/').length === 2 ? rebuild() : reconcile(); }
     status();
   });
   chain.set(path, p);
@@ -605,8 +605,8 @@ const dead = () => { clearTimeout(timer); note('同步已中斷，或你的使�
 function route() {
   if (!role || !folders || !projects) return;
   const m = /^#([fp])-([a-z0-9]+)$/.exec(location.hash), id = m?.[1] === 'p' ? m[2] : null;
-  if (E) endEdit(true);
   if (id !== pid) {
+    if (E) endEdit(true);
     if (rolling) rollup();
     off?.(); off = null; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null;
     pid = id; closed = new Set(store.get('c:' + id, []));
@@ -640,14 +640,23 @@ addEventListener('hashchange', route);
 addEventListener('beforeunload', e => { if (rolling) rollup(); if (pend.size) e.preventDefault(); });
 
 /* ---------- 邀請碼與成員 ---------- */
+// 資料庫最新內容；尚未存完的項目先顯示本機版本，存完再以資料庫為準
+const raw = { folders: null, projects: null };
+function rebuild() {
+  const keep = (k, old) => raw[k] && new Map([...raw[k]].map(([id, d]) => [id, pend.has(k + '/' + id) && old?.get(id) || d]));
+  folders = keep('folders', folders); projects = keep('projects', projects);
+  route();
+}
+function got(k, s) {
+  if (s.metadata.fromCache && !raw[k]) return; // 等伺服器確認過才判定有沒有資料
+  raw[k] = new Map(s.docs.map(d => [d.id, d.data()])); fresh(s); rebuild();
+}
 function enter(m) {
   role = m.role; ro = false;
   document.body.classList.remove('ro'); $('gate').hidden = true; $('top').hidden = false; $('home').hidden = false; home(); status(); slow();
-  const keep = (name, old, s) => { const N = new Map(s.docs.map(d => [d.id, d.data()])); for (const [k, d] of old || []) if (pend.has(name + '/' + k)) N.set(k, d); return N; };
-  const first = (s, old) => s.metadata.fromCache && !old; // 等伺服器確認過才判定有沒有資料
   db.collection('people').onSnapshot(s => { people = new Map(s.docs.map(d => [d.id, d.data()])); $('acct').textContent = people.get(me)?.name || '我的帳號'; if (!pid) home(); }, dead);
-  db.collection('folders').onSnapshot(s => { if (first(s, folders)) return; folders = keep('folders', folders, s); fresh(s); route(); }, dead);
-  db.collection('projects').onSnapshot(s => { if (first(s, projects)) return; projects = keep('projects', projects, s); fresh(s); route(); }, dead);
+  db.collection('folders').onSnapshot(s => got('folders', s), dead);
+  db.collection('projects').onSnapshot(s => got('projects', s), dead);
 }
 $('gf').onsubmit = async e => {
   e.preventDefault(); const name = $('gname').value.trim(), code = $('gcode').value.trim(); if (!name || !code) return;
