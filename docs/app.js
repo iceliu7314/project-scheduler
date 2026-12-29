@@ -1,0 +1,691 @@
+import { Store } from './store.js';
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('ps:' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('ps:' + k, JSON.stringify(v)); } catch {} } };
+const RH = 36, HH = 48;
+const WD = '日一二三四五六';
+const show = n => Sched.toS(n).replaceAll('-', '/');
+
+let db = null, me = null, role = null, ro = true, people = new Map();
+let folders = null, projects = null, F = null, pid = null, gid = null; // F：目前的專案；gid：目前的資料夾
+let srv = new Map(), T = new Map(), sch = Sched.run(T, {}), loaded = false, off = null;
+let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = false;
+let undo = [], redo = [], flash = new Set();
+let view = store.get('view', innerWidth < 600 ? 'grid' : 'both'), zoom = store.get('zoom', 'd');
+let widths = store.get('w', {}), closed = new Set();
+if (innerWidth < 600 && view === 'both') view = 'grid';
+
+/* ---------- 訊息與對話框 ---------- */
+let tt;
+const toast = m => { $('toast').textContent = m; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 4500); };
+const note = m => { $('note').textContent = m || ''; $('note').hidden = !m; };
+function dialog(html, on) {
+  const d = $('dlg');
+  d.innerHTML = `<form method="dialog"><button value="ok" hidden></button>${html}</form>`;
+  const f = d.firstChild; // 隱藏的第一顆送出鈕讓 Enter 等於「儲存」，而不是「取消」
+  f.onsubmit = e => { e.preventDefault(); const k = e.submitter?.value || 'ok'; if (k === 'x' || on(k, f) !== false) d.close(); };
+  d.onclose = () => focusCell();
+  d.showModal();
+}
+const acts = (ok, more = '') => `<div class="act">${more}<span class="gap"></span><button value="x" formnovalidate>取消</button><button class="pri" value="ok">${ok}</button></div>`;
+
+/* ---------- 寫入：先改本機畫面，再依序送出 ---------- */
+const chain = new Map(), pend = new Map();
+let live = 0, fails = 0; const wait = [];
+const slot = async () => { if (live >= 4) await new Promise(r => wait.push(r)); live++; };
+const free = () => { live--; wait.shift()?.(); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function attempt(fn) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) { if (i > 4 || !['resource-exhausted', 'unavailable'].includes(e?.code)) throw e; await sleep(500 * 2 ** i + Math.random() * 400); }
+  }
+}
+function send(path, fn) {
+  pend.set(path, (pend.get(path) || 0) + 1); status();
+  const p = (chain.get(path) || Promise.resolve()).then(async () => {
+    await slot();
+    try { await attempt(fn); }
+    catch (e) {
+      fails++;
+      toast(e?.code === 'resource-exhausted' ? '今天的免費用量已用完，這次修改沒有存入。' : ['not-found', 'permission-denied'].includes(e?.code) ? '沒有存入：項目可能已被刪除，或你沒有權限。' : '連線失敗，這次修改沒有存入。');
+    }
+    finally { free(); }
+  }).then(() => {
+    const n = pend.get(path) - 1;
+    if (n) pend.set(path, n); else { pend.delete(path); chain.delete(path); reconcile(); }
+    status();
+  });
+  chain.set(path, p);
+  return p;
+}
+function status(s) { $('sync').textContent = s || (!db ? '' : pend.size ? '儲存中…' : ro ? '唯讀' : '已同步'); }
+
+const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+const merge = (a, d) => { const o = { ...a }; for (const k in d) o[k] = isObj(d[k]) ? merge(isObj(o[k]) ? o[k] : {}, d[k]) : d[k]; return o; };
+const before = (a, d) => { const o = {}; for (const k in d) o[k] = isObj(d[k]) ? before(isObj(a?.[k]) ? a[k] : {}, d[k]) : a?.[k] ?? null; return o; };
+const tpath = id => `projects/${pid}/tasks/${id}`;
+const applyTo = (M, o) => { if (o.op === 'del') M.delete(o.id); else if (o.op === 'set') M.set(o.id, o.d); else if (M.has(o.id)) M.set(o.id, merge(M.get(o.id), o.d)); };
+
+// ops：{op:'set'|'up'|'del', id, d}；id 為 '@' 代表專案本身
+function push(ops) {
+  for (const o of ops) {
+    if (o.op === 'up' && o.id !== '@' && !T.has(o.id)) continue; // 已被別人刪除
+    if (o.id === '@') {
+      F = merge(F, o.d); projects.set(pid, F);
+      const r = db.doc('projects/' + pid); send('projects/' + pid, () => r.update(o.d));
+    } else {
+      applyTo(T, o);
+      const p = tpath(o.id), r = db.doc(p);
+      send(p, () => o.op === 'del' ? r.delete() : o.op === 'set' ? r.set(o.d) : r.update(o.d));
+    }
+  }
+  draw(); clearTimeout(rolling); rolling = setTimeout(rollup, 1500);
+}
+// 把專案的起訖與進度寫回專案文件，總覽頁就不必讀取全部任務
+let rolling = 0;
+function rollup() {
+  clearTimeout(rolling); rolling = 0;
+  if (!pid || !F || ro || !projects?.has(pid)) return;
+  const top = sch.rows.filter(r => r.par === null), w = top.reduce((a, r) => a + r.w, 0);
+  const sum = { n: sch.rows.length, ds: top.length ? Sched.toS(Math.min(...top.map(r => r.ds))) : null, de: top.length ? Sched.toS(Math.max(...top.map(r => r.de))) : null, w, wp: top.reduce((a, r) => a + r.wp, 0) };
+  if (same(sum, F.sum)) return;
+  const id = pid; F = { ...F, sum }; projects.set(id, F);
+  send('projects/' + id, () => db.doc('projects/' + id).update({ sum }));
+}
+function commit(ops) {
+  if (ro || !ops.length) return false;
+  const M = new Map(T), un = [];
+  for (const o of ops) {
+    const was = o.id === '@' ? F : M.get(o.id);
+    un.unshift(o.op === 'set' ? { op: 'del', id: o.id } : o.op === 'del' ? { op: 'set', id: o.id, d: was } : { op: 'up', id: o.id, d: before(was, o.d) });
+    if (o.id !== '@') applyTo(M, o);
+  }
+  if (!sch.cyc && Sched.run(M, F).cyc) { toast('不能這樣設定：引線會繞回自己（含摘要任務與其子任務之間的引線）。'); return false; }
+  undo.push({ ops, un }); if (undo.length > 100) undo.shift(); redo = [];
+  push(ops);
+  return true;
+}
+const stepBack = () => { const h = undo.pop(); if (h) { redo.push(h); push(h.un); } };
+const stepOn = () => { const h = redo.pop(); if (h) { undo.push(h); push(h.ops); } };
+
+function reconcile() {
+  if (!pid) return;
+  const N = new Map();
+  for (const [id, d] of srv) if (!pend.has(tpath(id))) N.set(id, d);
+  for (const [id, d] of T) if (pend.has(tpath(id))) N.set(id, d);
+  T = N; draw();
+}
+
+/* ---------- 任務操作 ---------- */
+const R = id => sch.by.get(id);
+const sibs = p => p ? R(p).kids : sch.rows.filter(r => r.par === null).map(r => r.id);
+const lastOrd = p => { const s = sibs(p); return s.length ? (T.get(s.at(-1)).ord ?? 0) + 1024 : 1024; };
+function ordAfter(p, id, ops) { // 緊接在 id 之後的排序值；空隙用完就重新編號
+  const s = sibs(p), i = s.indexOf(id), a = i < 0 ? 0 : T.get(id).ord ?? 0, nx = s[i + 1];
+  if (!nx) return a + 1024;
+  const b = T.get(nx).ord ?? 0;
+  if (b - a > 1e-6) return (a + b) / 2;
+  s.forEach((k, j) => ops.push({ op: 'up', id: k, d: { ord: (j + 1) * 1024 } }));
+  return (i + 1) * 1024 + 512;
+}
+const blank = (name, parent, ord) => ({ name, parent, ord, start: null, dur: 1, pct: 0, preds: [], x: {} });
+const picked = () => { // 選取的任務（大綱順序，去掉祖先也被選取的）
+  const s = sel.size ? sel : new Set(cur && cur.id !== '+' ? [cur.id] : []);
+  return sch.rows.filter(r => { if (!s.has(r.id)) return false; for (let p = R(r.par); p; p = R(p.par)) if (s.has(p.id)) return false; return true; }).map(r => r.id);
+};
+const plain = id => ({ id, type: 'FS', lag: 0 });
+const need = l => l.length || (toast('請先點選任務。'), 0);
+function each(list, fn) { // 逐一處理並合併成一次復原
+  const all = [], keepT = T, keepS = sch;
+  for (const id of list) {
+    const ops = fn(id); if (!ops) continue;
+    T = new Map(T); for (const o of ops) { applyTo(T, o); all.push(o); }
+    sch = Sched.run(T, F);
+  }
+  T = keepT; sch = keepS;
+  return all.length && commit(all);
+}
+const A = {
+  add() {
+    const at = cur && cur.id !== '+' ? R(cur.id) : null, id = uid(), ops = [];
+    const par = at ? at.par : null, ord = at ? ordAfter(par, at.id, ops) : lastOrd(null);
+    ops.push({ op: 'set', id, d: blank('新任務', par, ord) });
+    if (commit(ops)) { pick(id, 'name'); if (view === 'gantt') setView('grid'); startEdit(); E?.el.select(); }
+  },
+  indent() {
+    const l = picked(); if (!need(l)) return;
+    let no = 0;
+    each(l, id => { const p = R(id).par, s = sibs(p), prev = s[s.indexOf(id) - 1]; if (!prev) { no++; return; } closed.delete(prev); return [{ op: 'up', id, d: { parent: prev, ord: lastOrd(prev) } }]; });
+    if (no === l.length) toast('上方沒有同階任務，無法降階。');
+  },
+  outdent() { const l = picked(); if (need(l)) each(l.reverse(), id => { const p = R(id).par; if (!p) return; const ops = [], g = R(p).par, ord = ordAfter(g, p, ops); return [...ops, { op: 'up', id, d: { parent: g, ord } }]; }); },
+  wrap() {
+    const l = picked(); if (!need(l)) return;
+    const f = R(l[0]), id = uid(), ops = [{ op: 'set', id, d: blank('新摘要任務', f.par, f.t.ord) }];
+    l.forEach((k, i) => ops.push({ op: 'up', id: k, d: { parent: id, ord: (i + 1) * 1024 } }));
+    if (commit(ops)) { sel = new Set([id]); pick(id, 'name'); startEdit(); E?.el.select(); }
+  },
+  link() {
+    const l = sch.rows.filter(r => sel.has(r.id)).map(r => r.id);
+    if (l.length < 2) return toast('請先選兩個以上的任務：按住 Ctrl 或 Shift 點列編號；也可在甘特圖從任務條右端的圓點拖到另一個任務。');
+    commit(l.slice(1).flatMap((id, i) => { const p = T.get(id).preds || []; return p.some(x => x.id === l[i]) ? [] : [{ op: 'up', id, d: { preds: [...p, plain(l[i])] } }]; }));
+  },
+  unlink() { const s = sel.size ? [...sel] : picked(); if (need(s)) commit(s.filter(id => T.get(id)?.preds?.length).map(id => ({ op: 'up', id, d: { preds: [] } }))); },
+  up() { move(-1); }, down() { move(1); },
+  del() {
+    const l = picked(); if (!need(l)) return;
+    const ids = []; const walk = id => { ids.push(id); R(id).kids.forEach(walk); }; l.forEach(walk);
+    const i = R(ids[0]).n - 1;
+    if (commit(ids.map(id => ({ op: 'del', id })))) { sel.clear(); pick(sch.rows[Math.min(i, sch.rows.length - 1)]?.id || '+', 'name'); toast(`已刪除 ${ids.length} 個任務，可按「復原」救回。`); }
+  },
+  undo: stepBack, redo: stepOn,
+  col() { colDialog(null); }, cal() { calDialog(); },
+  today() { if (view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both'); goto(Sched.today()); }
+};
+function move(dir) {
+  const l = picked(); if (!need(l)) return;
+  const S = new Set(l);
+  each(dir < 0 ? l : l.reverse(), id => {
+    const s = sibs(R(id).par), i = s.indexOf(id), o = s[i + dir]; if (!o || S.has(o)) return;
+    const a = T.get(id).ord ?? 0, b = T.get(o).ord ?? 0;
+    return a === b ? s.map((k, j) => ({ op: 'up', id: k, d: { ord: ((j === i ? i + dir : j === i + dir ? i : j) + 1) * 1024 } })) : [{ op: 'up', id, d: { ord: b } }, { op: 'up', id: o, d: { ord: a } }];
+  });
+}
+function setStart(id, n) {
+  const free = Sched.run(new Map(T).set(id, { ...T.get(id), start: null }), F).by.get(id);
+  let linked = false; for (let r = R(id); r; r = R(r.par)) linked ||= (r.t.preds || []).some(p => T.has(p.id));
+  if (linked && n <= free.ds) { if (commit([{ op: 'up', id, d: { start: null } }]) && n < free.ds) toast(`受前置作業限制，最早只能從 ${show(free.ds)} 開始。`); return; }
+  if (commit([{ op: 'up', id, d: { start: Sched.toS(n) } }]) && R(id).ds !== n) toast(`${show(n)} 不是工作日，已排到 ${show(R(id).ds)}。`);
+}
+
+/* ---------- 欄位 ---------- */
+const TY = { text: '文字', num: '數字', date: '日期', list: '下拉選項', check: '勾選' };
+function cols() {
+  const b = [{ k: 'n', n: '#', w: 44 }, { k: 'name', n: '任務名稱', w: 230 }, { k: 'dur', n: '工期', w: 66 }, { k: 'start', n: '開始', w: 122, t: 'date' }, { k: 'end', n: '完成', w: 122, t: 'date' }, { k: 'preds', n: '前置作業', w: 96 }, { k: 'pct', n: '進度', w: 64 }];
+  const x = Object.entries(F?.cols || {}).filter(([, c]) => c && !c.gone).sort((a, b) => a[1].o - b[1].o).map(([k, c]) => ({ k: 'x-' + k, x: k, n: c.n, t: c.t, opts: c.opts || [], w: c.t === 'date' ? 122 : 116 }));
+  return [...b, ...x].map(c => ({ ...c, w: widths[c.k] || c.w }));
+}
+function colDialog(k) {
+  const c = k ? F.cols[k] : { n: '', t: 'text' }, all = cols().filter(c => c.x), i = all.findIndex(c => c.x === k);
+  dialog(`<h2>${k ? '編輯欄位' : '新增欄位'}</h2>
+    <label>欄位名稱<input id="cn" required maxlength="40" value="${esc(c.n)}" placeholder="例如：負責人"></label>
+    <label>類型<select id="ct">${Object.entries(TY).map(([v, n]) => `<option value="${v}"${v === c.t ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label id="cow">選項（用逗號分隔）<input id="co" value="${esc((c.opts || []).join('，'))}" placeholder="未開始，進行中，已完成"></label>` +
+    (k ? `<div class="act"><button value="l" formnovalidate${i ? '' : ' disabled'}>← 左移</button><button value="r" formnovalidate${i < all.length - 1 ? '' : ' disabled'}>右移 →</button><button value="d" formnovalidate class="bad">刪除欄位</button></div>` : '') + acts(k ? '儲存' : '新增'),
+    a => {
+      if (a === 'd') { commit([{ op: 'up', id: '@', d: { cols: { [k]: { gone: true } } } }]); toast('欄位已刪除，可按「復原」救回。'); return; }
+      if (a === 'l' || a === 'r') { const o = all[i + (a === 'l' ? -1 : 1)]; commit([{ op: 'up', id: '@', d: { cols: { [k]: { o: F.cols[o.x].o }, [o.x]: { o: F.cols[k].o } } } }]); return; }
+      const n = $('cn').value.trim(); if (!n) return false;
+      const d = { n, t: $('ct').value, opts: [...new Set($('co').value.split(/[,，、;；]/).map(s => s.trim()).filter(Boolean))] };
+      const id = k || uid();
+      if (!k) { d.o = Math.max(0, ...Object.values(F.cols || {}).map(c => c?.o || 0)) + 1; d.gone = false; }
+      if (commit([{ op: 'up', id: '@', d: { cols: { [id]: d } } }]) && !k) { $('gs').scrollLeft = 1e6; }
+    });
+  const t = () => { $('cow').hidden = $('ct').value !== 'list'; }; $('ct').onchange = t; t(); $('cn').focus();
+}
+function calDialog() {
+  dialog(`<h2>行事曆</h2>
+    <label>專案開始日<input id="ps" type="date" required value="${esc(F.start)}"></label>
+    <label><input id="pk" type="checkbox"${F.skip !== false ? ' checked' : ''}>週六、週日不排工作</label>
+    <label>其他休假日（一行一個日期）<textarea id="ph" rows="5" placeholder="2027/1/1">${esc((F.hol || []).map(d => d.replaceAll('-', '/')).join('\n'))}</textarea></label>
+    <p id="pe" class="bad" role="alert"></p>` + acts('儲存'), () => {
+    const L = $('ph').value.split(/[\s,，、]+/).filter(Boolean), D = L.map(Sched.parseDate), b = D.indexOf(null);
+    if (b >= 0) { $('pe').textContent = `看不懂日期「${L[b]}」，請寫成 2027/1/1。`; return false; }
+    commit([{ op: 'up', id: '@', d: { start: $('ps').value, skip: $('pk').checked, hol: [...new Set(D)].sort() } }]);
+  });
+}
+function linkDialog(from, to) {
+  const l = (T.get(to).preds || []).find(p => p.id === from); if (!l) return;
+  dialog(`<h2>引線</h2><p>${esc(T.get(from).name)} → ${esc(T.get(to).name)}</p>
+    <label>關係<select id="lt">${[['FS', '完成後才開始 (FS)'], ['SS', '同時開始 (SS)'], ['FF', '同時完成 (FF)'], ['SF', '開始後才完成 (SF)']].map(([v, n]) => `<option value="${v}"${v === (l.type || 'FS') ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label>延隔工作天數（負數代表提前）<input id="ll" type="number" step="1" min="-999" max="999" value="${+l.lag || 0}"></label>` + acts('儲存', '<button value="d" formnovalidate class="bad">刪除引線</button>'), a => {
+    const p = T.get(to)?.preds || []; if (ro) return;
+    return commit([{ op: 'up', id: to, d: { preds: a === 'd' ? p.filter(x => x.id !== from) : p.map(x => x.id === from ? { id: from, type: $('lt').value, lag: Math.round(+$('ll').value) || 0 } : x) } }]);
+  });
+}
+
+/* ---------- 表格 ---------- */
+let C = [], rows = [];
+const visible = () => sch.rows.filter(r => { for (let p = R(r.par); p; p = R(p.par)) if (closed.has(p.id)) return false; return true; });
+function text(r, c) {
+  if (c.x) { const v = r.t.x?.[c.x]; return v == null || v === false ? '' : c.t === 'date' ? String(v).replaceAll('-', '/') : String(v); }
+  return { n: r.n, name: r.t.name, dur: r.dur + ' 天', start: show(r.ds), end: show(r.de), preds: Sched.fmtPreds(r.t, sch.by), pct: r.pct + '%' }[c.k];
+}
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); } if (pid && F) sch = Sched.run(T, F); }
+function paint() {
+  if (!pid || !F) return;
+  if (drag) { dirty = true; return; }
+  C = cols(); rows = visible();
+  for (const id of sel) if (!T.has(id)) sel.delete(id);
+  if (cur && cur.id !== '+' && !T.has(cur.id)) { if (E?.id === cur.id) { stopEdit(); toast('這個任務剛被其他人刪除。'); } cur = null; }
+  const tpl = `grid-template-columns:${C.map(c => c.w + 'px').join(' ')}`, stick = rows.length < 300 && innerWidth >= 600;
+  $('title').textContent = F.name;
+  $('gh').style = tpl + (ro ? '' : ' 92px'); $('gh').className = stick ? 'stick' : '';
+  $('gh').innerHTML = C.map(c => `<div class="k-${c.k}" data-c="${c.k}" title="${esc(c.n)}">${c.x && !ro ? `<button data-col="${esc(c.x)}">${esc(c.n)}</button>` : esc(c.n)}<i></i></div>`).join('') + (ro ? '' : '<div><button data-col="">＋ 欄位</button></div>');
+  $('gb').className = stick ? 'stick' : '';
+  $('gb').innerHTML = rows.map(r => `<div class="r${r.sum ? ' sum' : ''}${sel.has(r.id) ? ' on' : ''}${flash.has(r.id) ? ' fl' : ''}" data-id="${esc(r.id)}" style="${tpl}">` + C.map(c => {
+    const s = text(r, c), is = cur?.id === r.id && cur.col === c.k ? ' cur' : '';
+    const auto = r.sum && ['dur', 'start', 'end', 'pct'].includes(c.k) ? ' auto' : '';
+    const pin = c.k === 'start' && !r.sum && r.t.start ? ' pin' : '';
+    let h = `<span>${esc(s)}</span>`;
+    if (c.k === 'name') h = `<b class="sp" style="width:${r.lv * 18}px"></b>` + (r.sum ? `<button class="tg" tabindex="-1" aria-expanded="${!closed.has(r.id)}" aria-label="展開或收合">${closed.has(r.id) ? '▶' : '▼'}</button>` : '<b class="sp"></b>') + h;
+    if (c.t === 'check') h = `<span>${r.t.x?.[c.x] ? '☑' : '☐'}</span>`;
+    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || c.t === 'num' ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${pin ? '固定開始日；清空可恢復自動排程' : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
+  }).join('') + '</div>').join('') + (ro ? '' : `<div class="r ghost" data-id="+" style="${tpl}">` + C.map(c => `<div class="c k-${c.k}${cur?.id === '+' && c.k === 'name' ? ' cur' : ''}" data-c="${c.k}">${c.k === 'name' ? '<span>＋ 輸入新任務名稱</span>' : ''}</div>`).join('') + '</div>');
+  flash.clear();
+  $('empty').hidden = !loaded || T.size > 0 || ro;
+  $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
+  place(); gantt();
+}
+function setView(v) {
+  view = v; store.set('view', v); $('split').className = 'v-' + v;
+  for (const b of $('views').children) b.setAttribute('aria-pressed', b.dataset.v === v);
+  requestAnimationFrame(() => { gantt(); $('cs').scrollTop = $('gs').scrollTop; });
+}
+function setZoom(z) {
+  const mid = org + ($('cs').scrollLeft + $('cs').clientWidth / 3) / px;
+  zoom = z; store.set('zoom', z); for (const b of $('zooms').children) b.setAttribute('aria-pressed', b.dataset.z === z);
+  gantt(); if (pid) $('cs').scrollLeft = (mid - org) * px - $('cs').clientWidth / 3;
+}
+
+/* ---------- 儲存格編輯：輸入框獨立於表格，別人的更新不會打斷輸入 ---------- */
+const ed = $('ed'), dt = $('dt'), sl = $('sl');
+const cdef = k => C.find(c => c.k === k) || cols().find(c => c.k === k);
+const touch = matchMedia('(pointer:coarse)').matches;
+function place() {
+  const el = E?.el || ed;
+  ed.classList.toggle('idle', E?.el !== ed); dt.hidden = E?.el !== dt; sl.hidden = E?.el !== sl;
+  const i = !cur ? -1 : cur.id === '+' ? rows.length : rows.findIndex(r => r.id === cur.id), j = cur ? C.findIndex(c => c.k === cur.col) : -1;
+  if (i < 0 || j < 0) { ed.style.left = ed.style.top = 0; if (E && cur && cur.id !== '+') stopEdit(); return; }
+  let x = C.slice(0, j).reduce((a, c) => a + c.w, 0), w = C[j].w;
+  if (cur.col === 'name') { const d = E && cur.id !== '+' ? R(cur.id).lv * 18 + 18 : 0; if ($('gb').className) x = Math.max(x, $('gs').scrollLeft + x); x += d; w = Math.max(120, w - d); }
+  Object.assign(el.style, { left: x + 'px', top: i * RH + 'px', width: w + 'px' });
+  el.setAttribute('aria-label', `${cdef(cur.col).n}，${cur.id === '+' ? '新任務' : T.get(cur.id).name}`);
+}
+const focusCell = () => { if (cur && !E && !touch && !ro) ed.focus({ preventScroll: true }); };
+function see() {
+  const i = cur.id === '+' ? rows.length : rows.findIndex(r => r.id === cur.id), g = $('gs'), y = i * RH;
+  if (i < 0) return;
+  if (y < g.scrollTop) g.scrollTop = y; else if (y + RH > g.scrollTop + g.clientHeight - HH) g.scrollTop = y + RH - g.clientHeight + HH;
+  const j = C.findIndex(c => c.k === cur.col); if (cur.col === 'name' || j < 0) { if (cur.col === 'name') g.scrollLeft = 0; return; }
+  const x = C.slice(0, j).reduce((a, c) => a + c.w, 0), st = $('gb').className ? C[0].w + C[1].w : 0;
+  if (x - st < g.scrollLeft) g.scrollLeft = x - st; else if (x + C[j].w > g.scrollLeft + g.clientWidth) g.scrollLeft = x + C[j].w - g.clientWidth;
+}
+function pick(id, col, keep) {
+  cur = { id, col: id === '+' ? 'name' : col };
+  if (!keep) { sel = new Set(id === '+' ? [] : [id]); anchor = id; }
+  if (pid) sch = Sched.run(T, F);
+  paint(); see(); focusCell();
+}
+function startEdit(typed) {
+  if (ro || !cur || E) return;
+  const { id, col } = cur, c = cdef(col), r = id === '+' ? null : R(id);
+  if (!c || col === 'n') { ed.value = ''; return; }
+  if (r?.sum && ['dur', 'start', 'end', 'pct'].includes(col)) { ed.value = ''; return toast('摘要任務的日期、工期與進度由子任務自動計算。'); }
+  if (c.t === 'check') { ed.value = ''; return setX(id, c, !r.t.x?.[c.x]); }
+  const raw = !r ? '' : c.x ? r.t.x?.[c.x] ?? '' : col === 'dur' ? r.dur : col === 'pct' ? r.pct : col === 'start' ? Sched.toS(r.ds) : col === 'end' ? Sched.toS(r.de) : text(r, c);
+  let el = ed;
+  if (c.t === 'date' && !typed) { el = dt; dt.value = raw; }
+  else if (c.t === 'list') { el = sl; ed.value = ''; const o = [...c.opts]; if (raw && !o.includes(raw)) o.push(raw); sl.innerHTML = ['', ...o].map(v => `<option value="${esc(v)}"${v === raw ? ' selected' : ''}>${esc(v || '（無）')}</option>`).join(''); }
+  else if (!typed) ed.value = raw;
+  E = { id, col, el }; place(); el.focus({ preventScroll: true });
+}
+function stopEdit() { E = null; ed.value = ''; place(); }
+function endEdit(save) {
+  if (!E) return;
+  const { id, col, el } = E, v = el.value;
+  stopEdit();
+  if (save) put(id, col, v.trim());
+}
+const setX = (id, c, v) => (T.get(id)?.x?.[c.x] ?? null) !== v && commit([{ op: 'up', id, d: { x: { [c.x]: v } } }]);
+function put(id, col, v) {
+  if (id === '+') { if (v) { const l = sch.rows.at(-1), p = l ? l.par : null; commit([{ op: 'set', id: uid(), d: blank(v.slice(0, 300), p, lastOrd(p)) }]); } return; }
+  const r = R(id), c = cdef(col); if (!r || !c) return;
+  const up = d => commit([{ op: 'up', id, d }]), num = s => parseFloat(s.normalize('NFKC').replace(/[,\s]/g, ''));
+  if (c.x) {
+    let x = v || null;
+    if (x && c.t === 'num' && !Number.isFinite(x = num(v))) return toast(`「${c.n}」請輸入數字。`);
+    if (x && c.t === 'date' && !(x = Sched.parseDate(v))) return toast('日期請寫成 2027/1/5。');
+    return setX(id, c, typeof x === 'string' ? x.slice(0, 2000) : x);
+  }
+  if (col === 'name') { if (v && v !== r.t.name) up({ name: v.slice(0, 300) }); }
+  else if (col === 'dur') { const n = Math.round(num(v)); if (!(n >= 0 && n <= 3650)) return toast('工期請輸入 0 到 3650 的天數，0 代表里程碑。'); if (n !== r.dur) up({ dur: n }); }
+  else if (col === 'pct') { const n = Math.round(num(v)); if (!(n >= 0 && n <= 100)) return toast('進度請輸入 0 到 100。'); if (n !== r.pct) up({ pct: n }); }
+  else if (col === 'preds') { const p = Sched.parsePreds(v, sch.rows); if (p.err) return toast(p.err); if (JSON.stringify(p.preds) !== JSON.stringify(r.t.preds || [])) up({ preds: p.preds }); }
+  else {
+    if (!v) { if (col === 'start' && r.t.start) up({ start: null }); return; }
+    const s = Sched.parseDate(v), n = Sched.toN(s); if (!s) return toast('日期請寫成 2027/1/5。');
+    if (col === 'start') { if (n !== r.ds) setStart(id, n); }
+    else if (n !== r.de) { if (n < r.ds) return toast('完成日不能早於開始日。'); up({ dur: Math.max(1, sch.cal.count(r.S, n + 1)) }); }
+  }
+}
+function step(di, dj) {
+  if (!cur) return;
+  let i = cur.id === '+' ? rows.length : rows.findIndex(r => r.id === cur.id), j = C.findIndex(c => c.k === cur.col) + dj;
+  if (j >= C.length) { j = 1; i++; } if (j < 1) { j = dj ? 1 : j; }
+  i = Math.max(0, Math.min(ro ? rows.length - 1 : rows.length, i + di));
+  pick(rows[i]?.id || '+', C[Math.max(1, j)].k);
+}
+ed.addEventListener('compositionstart', () => { if (!E) startEdit(true); });
+ed.addEventListener('input', () => { if (!E) startEdit(true); });
+function keys(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  const k = e.key, mod = e.ctrlKey || e.metaKey, stop = () => e.preventDefault();
+  if (E) {
+    if (k === 'Enter') { stop(); endEdit(true); draw(); C = cols(); rows = visible(); if (cur.id === '+') pick('+', 'name'); else step(1, 0); }
+    else if (k === 'Tab') { stop(); const g = cur.id === '+'; endEdit(true); C = cols(); rows = visible(); if (g && rows.length) pick(rows.at(-1).id, 'dur'); else step(0, e.shiftKey ? -1 : 1); }
+    else if (k === 'Escape') { stop(); endEdit(false); focusCell(); }
+    return;
+  }
+  if (mod && !e.altKey) {
+    if (k.toLowerCase() === 'z') { stop(); e.shiftKey ? stepOn() : stepBack(); } else if (k.toLowerCase() === 'y') { stop(); stepOn(); }
+    return;
+  }
+  if (e.altKey) { if (e.shiftKey && k === 'ArrowRight') { stop(); A.indent(); } else if (e.shiftKey && k === 'ArrowLeft') { stop(); A.outdent(); } return; }
+  const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[k];
+  if (mv) { stop(); step(...mv); }
+  else if (k === 'Tab' && cur) { const last = cur.id === '+'; if (!last) { stop(); step(0, e.shiftKey ? -1 : 1); } }
+  else if (k === 'Enter' || k === 'F2') { stop(); startEdit(); }
+  else if (k === 'Insert') { stop(); A.add(); }
+  else if (k === 'Delete' && cur && cur.id !== '+' && !ro) {
+    stop(); const c = cdef(cur.col);
+    if (c.x) setX(cur.id, c, null); else if (cur.col === 'preds') put(cur.id, 'preds', ''); else if (cur.col === 'start') put(cur.id, 'start', ''); else if (cur.col === 'name' || cur.col === 'n') A.del();
+  }
+}
+for (const el of [ed, dt, sl]) {
+  el.addEventListener('keydown', keys);
+  el.addEventListener('blur', () => setTimeout(() => { if (E?.el === el && document.activeElement !== el && document.hasFocus()) endEdit(true); }));
+}
+sl.addEventListener('change', () => { if (E?.el === sl) { endEdit(true); focusCell(); } });
+
+$('gb').addEventListener('mousedown', e => { if (e.button === 0) e.preventDefault(); });
+$('gb').addEventListener('click', e => {
+  const row = e.target.closest('.r'), c = e.target.closest('.c'); if (!row || !c) return;
+  const id = row.dataset.id, col = c.dataset.c, same = cur?.id === id && cur.col === (id === '+' ? 'name' : col);
+  if (E) { endEdit(true); C = cols(); rows = visible(); }
+  if (e.target.closest('.tg')) { closed.has(id) ? closed.delete(id) : closed.add(id); store.set('c:' + pid, [...closed]); return paint(); }
+  if (id !== '+' && !T.has(id)) return;
+  if (id !== '+' && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+    if (e.shiftKey && anchor && anchor !== '+') { const a = rows.findIndex(r => r.id === anchor), b = rows.findIndex(r => r.id === id); sel = new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(r => r.id)); }
+    else { sel.has(id) ? sel.delete(id) : sel.add(id); anchor = id; }
+    return pick(id, col === 'n' ? 'name' : col, true);
+  }
+  if (touch && col === 'n' && id !== '+') { sel.has(id) ? sel.delete(id) : sel.add(id); return pick(id, 'name', true); }
+  pick(id, col === 'n' ? 'name' : col);
+  if (id === '+' || (same && col !== 'n') || cdef(col)?.t === 'check') startEdit();
+});
+$('gb').addEventListener('dblclick', e => { if (e.target.closest('.c') && !e.target.closest('.tg,.k-n') && !E && cdef(cur?.col)?.t !== 'check') startEdit(); });
+$('gh').addEventListener('click', e => { const b = e.target.closest('[data-col]'); if (b) { if (E) endEdit(true); colDialog(b.dataset.col || null); } });
+$('gh').addEventListener('pointerdown', e => {
+  if (e.target.tagName !== 'I') return;
+  const k = e.target.parentNode.dataset.c, w0 = cdef(k).w, x0 = e.clientX; e.preventDefault();
+  track(e, m => { widths[k] = Math.max(44, Math.min(700, w0 + m.clientX - x0)); paint(); }, () => store.set('w', widths));
+});
+function track(e, mv, up) {
+  const id = e.pointerId, m = x => { if (x.pointerId === id) mv(x); };
+  const u = x => { if (x.pointerId !== id) return; removeEventListener('pointermove', m); removeEventListener('pointerup', u); removeEventListener('pointercancel', u); up(x); };
+  addEventListener('pointermove', m); addEventListener('pointerup', u); addEventListener('pointercancel', u);
+}
+$('sash').addEventListener('pointerdown', e => { e.preventDefault(); const l = $('split').getBoundingClientRect(); track(e, m => { $('gs').style.width = Math.max(15, Math.min(85, (m.clientX - l.left) / l.width * 100)) + '%'; }, () => { store.set('sash', $('gs').style.width); gantt(); }); });
+$('gs').addEventListener('scroll', () => { $('cs').scrollTop = $('gs').scrollTop; if (cur?.col === 'name') place(); }, { passive: true });
+$('cs').addEventListener('scroll', () => { $('gs').scrollTop = $('cs').scrollTop; }, { passive: true });
+
+/* ---------- 甘特圖 ---------- */
+let org = Sched.today() - 14, end = org + 60, px = 28, once = false;
+const X = n => (n - org) * px;
+const goto = n => { $('cs').scrollLeft = X(n) - $('cs').clientWidth / 4; };
+const box = r => r.ms ? { a: X(r.ds) + px / 2 - 8, b: X(r.ds) + px / 2 + 8, c: X(r.ds) + px / 2 } : { a: X(r.ds), b: Math.max(X(r.ds) + 4, X(r.de + 1)), c: X(r.ds) + 6 };
+function wire(p, s, ty, y1, y2) {
+  const x1 = ty[0] === 'F' ? p.b : p.a, x2 = ty[1] === 'F' ? s.b : s.a, dn = y2 > y1, mid = y2 + (dn ? -RH / 2 : RH / 2);
+  if (ty === 'FS') {
+    if (s.c >= x1 + 2) return `M${x1} ${y1}H${s.c}V${y2 + (dn ? -10 : 10)}`;
+    return `M${x1} ${y1}h8V${mid}H${x2 - 12}V${y2}H${x2 - 1}`;
+  }
+  if (ty === 'SS') return `M${x1} ${y1}H${Math.min(x1, x2) - 12}V${y2}H${x2 - 1}`;
+  if (ty === 'FF') return `M${x1} ${y1}H${Math.max(x1, x2) + 12}V${y2}H${x2 + 1}`;
+  return `M${x1} ${y1}h-8V${mid}H${x2 + 12}V${y2}H${x2 + 1}`;
+}
+function gantt() {
+  if (!pid || !F || view === 'grid' || drag) return;
+  const cs = $('cs'), old = org, opx = px, td = Sched.today();
+  px = { d: 28, w: 10, m: 3.4 }[zoom];
+  let lo = Sched.toN(F.start) ?? td, hi = lo;
+  for (const r of sch.rows) { lo = Math.min(lo, r.ds); hi = Math.max(hi, r.de); }
+  lo -= Math.ceil(60 / px) + 3; lo -= (Sched.dow(lo) + 6) % 7;
+  hi = Math.max(hi + Math.ceil(260 / px), lo + Math.ceil(cs.clientWidth / px) + 1);
+  org = lo; end = hi;
+  const W = (end - org) * px, H = Math.max((rows.length + (ro ? 0 : 1)) * RH, cs.clientHeight - HH - 1);
+  let h1 = '', h2 = '', bg = '', prev = '';
+  for (let n = org; n < end; n++) {
+    const d = new Date(n * 864e5), D = d.getUTCDate(), M = d.getUTCMonth() + 1, Y = d.getUTCFullYear(), x = X(n), w = Sched.dow(n);
+    const big = zoom === 'm' ? `${Y} 年` : `${Y} 年 ${M} 月`;
+    if (big !== prev) { if (n === org ? (zoom === 'm' ? M < 11 : D < 22) : true) h1 += `<text x="${x + 6}" y="17">${big}</text>`; if (n > org) h1 += `<path class="g" d="M${x + .5} 0V24"/>`; prev = big; }
+    if (zoom === 'd') h2 += `<text class="d${n === td ? ' nw' : ''}" x="${x + px / 2}" y="40"><title>星期${WD[w]}</title>${D}</text>`;
+    else if (zoom === 'w' && w === 1) { h2 += `<text class="d" x="${x + 35}" y="40">${M}/${D}</text>`; bg += `<path class="g" d="M${x + .5} 0V${H}"/>`; }
+    else if (zoom === 'm' && D === 1) { h2 += `<text class="d" x="${x + 50}" y="40">${M} 月</text>`; bg += `<path class="g" d="M${x + .5} 0V${H}"/>`; }
+    if (zoom !== 'm' && !sch.cal.work(n)) bg += `<rect class="offd" x="${x}" width="${px}" height="${H}"/>`;
+  }
+  $('ch').innerHTML = `<svg width="${W}" height="${HH - 1}">${h1}<path class="g" d="M0 24.5H${W}"/>${h2}</svg>`;
+  const at = new Map(rows.map((r, i) => [r.id, i])), Yc = i => i * RH + RH / 2;
+  let bars = '', wires = '';
+  rows.forEach((r, i) => {
+    const b = box(r), y = i * RH, w = b.b - b.a, s = sel.has(r.id);
+    if (s) bg += `<rect class="hl" y="${y}" width="${W}" height="${RH - 1}"/>`;
+    bg += `<path class="g" d="M0 ${y + RH - .5}H${W}" stroke-opacity=".6"/>`;
+    const tip = `<title>${esc(r.t.name)}\n${show(r.ds)} – ${show(r.de)}，${r.dur} 天，${r.pct}%</title>`;
+    const shape = r.sum ? `<path d="M${b.a} ${y + 11}H${b.b}V${y + 24}L${b.b - Math.min(6, w / 2)} ${y + 18}H${b.a + Math.min(6, w / 2)}L${b.a} ${y + 24}Z"/>`
+      : r.ms ? `<path d="M${b.c} ${y + 9}l9 9l-9 9l-9-9Z"/>`
+      : `<rect class="bg" x="${b.a}" y="${y + 8}" width="${w}" height="20" rx="2"/><rect class="pg" x="${b.a}" y="${y + 8}" width="${w * r.pct / 100}" height="20" rx="2"/><rect class="rz" x="${b.b - 6}" y="${y + 6}" width="9" height="24"/>`;
+    bars += `<g class="b${r.sum ? ' s' : r.ms ? ' m' : ''}${s ? ' sel' : ''}" data-id="${esc(r.id)}">${tip}${shape}<circle class="lk" cx="${b.b + 9}" cy="${y + 18}" r="5"/><text x="${b.b + 20}" y="${y + 23}">${esc(r.t.name)}</text></g>`;
+    for (const l of r.t.preds || []) if (at.has(l.id)) {
+      const j = at.get(l.id), d = wire(box(rows[j]), b, l.type || 'FS', Yc(j), Yc(i));
+      wires += `<path class="wh" data-f="${esc(l.id)}" data-t="${esc(r.id)}" d="${d}"><title>${esc(rows[j].t.name)} → ${esc(r.t.name)}，點一下編輯</title></path><path class="w" d="${d}" marker-end="url(#mk)"/>`;
+    }
+  });
+  $('cb').innerHTML = `<svg width="${W}" height="${H}"><defs><marker id="mk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8Z"/></marker></defs>${bg}<path class="now" d="M${X(td) + px / 2} 0V${H}"/>${wires}${bars}</svg>`;
+  if (!once && loaded) { once = true; goto(sch.rows.length ? Math.min(...sch.rows.map(r => r.ds)) + cs.clientWidth / 4 / px - 2 : td); }
+  else if (old !== org && opx === px) cs.scrollLeft += (old - org) * px;
+  if (view === 'both') cs.scrollTop = $('gs').scrollTop;
+}
+$('cb').addEventListener('click', e => { const w = e.target.closest('.wh'); if (w && !ro) linkDialog(w.dataset.f, w.dataset.t); });
+$('cb').addEventListener('pointerdown', e => {
+  const g = e.target.closest('.b'); if (!g || e.button) return;
+  if (E) endEdit(true);
+  const id = g.dataset.id, r = R(id); if (!r) return;
+  const mode = e.target.classList.contains('lk') ? 'link' : e.target.classList.contains('rz') ? 'size' : 'move';
+  const x0 = e.clientX, sx = $('cs').scrollLeft; let dx = 0;
+  const done = () => { drag = null; if (dirty) { dirty = false; } };
+  if (ro || (mode === 'move' && r.sum) || (e.pointerType === 'touch' && !sel.has(id))) { track(e, m => { dx = Math.max(dx, Math.abs(m.clientX - x0)); }, m => { if (dx < 5 && m.type === 'pointerup') pick(id, 'name'); }); return; }
+  e.preventDefault(); drag = { id };
+  const svg = $('cb').firstChild, pt = m => { const q = svg.getBoundingClientRect(); return [m.clientX - q.left, m.clientY - q.top]; };
+  let tmp;
+  track(e, m => {
+    dx = m.clientX - x0 + $('cs').scrollLeft - sx;
+    if (mode === 'link') { if (!tmp) { tmp = document.createElementNS('http://www.w3.org/2000/svg', 'path'); tmp.setAttribute('class', 'tmp'); svg.append(tmp); } const [x, y] = pt(m), c = e.target; tmp.setAttribute('d', `M${c.getAttribute('cx')} ${c.getAttribute('cy')}L${x} ${y}`); }
+    else if (mode === 'move') g.setAttribute('transform', `translate(${Math.round(dx / px) * px} 0)`);
+    else g.querySelector('.bg').setAttribute('width', Math.max(px, box(r).b - box(r).a + Math.round(dx / px) * px));
+  }, m => {
+    done();
+    const days = Math.round(dx / px);
+    if (m.type === 'pointercancel') return draw();
+    if (mode === 'link') {
+      const [, y] = pt(m), q = svg.getBoundingClientRect(), t = m.clientY >= q.top && m.clientX >= q.left && m.clientX <= q.right ? rows[Math.floor(y / RH)] : null;
+      if (t && t.id !== id && T.has(id)) { const p = T.get(t.id).preds || []; if (p.some(l => l.id === id)) toast('這兩個任務已經有引線。'); else commit([{ op: 'up', id: t.id, d: { preds: [...p, plain(id)] } }]); }
+    } else if (days && T.has(id)) {
+      if (mode === 'move') setStart(id, days > 0 ? sch.cal.next(r.ds + days) : r.ds + days);
+      else commit([{ op: 'up', id, d: { dur: Math.max(1, sch.cal.count(r.S, r.E + days)) } }]);
+    }
+    pick(id, 'name');
+  });
+});
+addEventListener('resize', () => { if (innerWidth < 600 && view === 'both') setView('grid'); else draw(); });
+
+/* ---------- 工具列 ---------- */
+$('bar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+$('bar').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (E) { endEdit(true); C = cols(); rows = visible(); }
+  if (b.dataset.v) setView(b.dataset.v); else if (b.dataset.z) setZoom(b.dataset.z); else A[b.dataset.a]();
+  if (!E && !$('dlg').open) focusCell();
+});
+$('sample').onclick = () => {
+  const L = [['規劃', 0, 0], ['需求訪談', 1, 3], ['規格確認', 1, 2, 2], ['製作', 0, 0], ['設計', 1, 4, 3], ['開發', 1, 8, 5], ['測試', 1, 4, 6, 'SS', 5], ['上線', 0, 0, 7]], ids = L.map(uid);
+  const P = { 1: 0, 2: 0, 4: 3, 5: 3, 6: 3 };
+  commit(L.map(([name, , dur, p, type = 'FS', lag = 0], i) => ({ op: 'set', id: ids[i], d: { ...blank(name, i in P ? ids[P[i]] : null, (i + 1) * 1024), dur, preds: p ? [{ id: ids[p - 1], type, lag }] : [] } })));
+  once = false;
+};
+
+/* ---------- 總覽與資料夾頁 ---------- */
+const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' && Object.keys({ ...a, ...b }).every(k => same(a[k], b[k])));
+const who = id => people.get(id)?.name || '已離開的成員';
+const canDel = d => !ro && (role === 'admin' || d.by === me);
+const inFolder = id => [...projects].filter(([, p]) => p.folder === id);
+const newest = L => L.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+function totals(L) { // 多個專案合計：起訖與依工期加權的進度
+  const S = L.map(([, p]) => p.sum).filter(s => s?.n), w = S.reduce((a, s) => a + s.w, 0);
+  const ds = S.map(s => s.ds).filter(Boolean).sort()[0], de = S.map(s => s.de).filter(Boolean).sort().at(-1);
+  return { n: S.reduce((a, s) => a + s.n, 0), range: ds ? `${ds.replaceAll('-', '/')} – ${de.replaceAll('-', '/')}` : '尚未排程', pct: w ? Math.round(S.reduce((a, s) => a + s.wp, 0) / w) : 0 };
+}
+function line(href, d, info, t, del) {
+  return `<div class="f"><a href="${esc(href)}"><div><b>${esc(d.name)}</b><span>${esc(info)}</span></div><span>${esc(t.range)}</span><span class="pb"><i style="--p:${t.pct}%"></i>${t.pct}%</span></a>${del ? `<button data-del="${esc(del)}" aria-label="刪除 ${esc(d.name)}">刪除</button>` : ''}</div>`;
+}
+function home() {
+  if (!folders || !projects) { $('flist').innerHTML = '<p class="mut">正在載入…</p>'; return; }
+  if (gid) {
+    const L = newest(inFolder(gid));
+    $('flist').innerHTML = L.map(([id, p]) => line('#p-' + id, p, `${p.sum?.n || 0} 個任務，${who(p.by)}建立`, totals([[id, p]]), canDel(p) && id)).join('') || '<p class="mut">這個資料夾還沒有專案。輸入名稱建立第一個。</p>';
+  } else {
+    $('flist').innerHTML = newest([...folders]).map(([id, f]) => { const L = inFolder(id); return line('#f-' + id, f, `${L.length} 個專案，${who(f.by)}建立`, totals(L), canDel(f) && id); }).join('') || '<p class="mut">還沒有資料夾。先建立資料夾，再進去建立專案。</p>';
+  }
+}
+$('nf').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('nfname').value.trim(), id = uid(), n = fails, g = gid;
+  if (ro) return; if (!name) return $('nfname').focus();
+  const d = { name, by: me, at: Date.now() }, path = (g ? 'projects/' : 'folders/') + id;
+  if (g) Object.assign(d, { folder: g, start: Sched.toS(Sched.today()), skip: true, hol: [], cols: {}, sum: null });
+  await send(path, () => db.doc(path).set(d));
+  if (fails > n) return;
+  $('nfname').value = ''; (g ? projects : folders).set(id, d); location.hash = (g ? 'p-' : 'f-') + id;
+};
+$('flist').onclick = e => {
+  const id = e.target.dataset.del; if (!id) return;
+  if (!gid) {
+    if (inFolder(id).length) return toast('資料夾裡還有專案，請先進去刪除專案。');
+    return dialog(`<h2>刪除資料夾「${esc(folders.get(id).name)}」？</h2><p>刪除後無法復原。</p>` + acts('刪除'), () => { send('folders/' + id, () => db.doc('folders/' + id).delete()); });
+  }
+  dialog(`<h2>刪除專案「${esc(projects.get(id).name)}」？</h2><p>裡面的任務會一起永久刪除，所有成員都看不到，而且無法復原。</p>` + acts('永久刪除'), () => { wipe(id); });
+};
+async function wipe(id) {
+  try {
+    const c = db.collection(`projects/${id}/tasks`);
+    for (;;) { const s = await attempt(() => c.limit(300).get()); if (!s.docs.length) break; const n = fails; await Promise.all(s.docs.map(d => send(`projects/${id}/tasks/${d.id}`, () => db.doc(`projects/${id}/tasks/${d.id}`).delete()))); if (fails > n) return; }
+    await send('projects/' + id, () => db.doc('projects/' + id).delete());
+  } catch { toast('刪除沒有完成，請再試一次。'); }
+}
+$('rename').onclick = () => {
+  const old = pid ? F.name : folders.get(gid).name, p = pid, path = pid ? null : 'folders/' + gid;
+  dialog(`<h2>${pid ? '專案' : '資料夾'}名稱</h2><label>名稱<input id="fn" required maxlength="80" value="${esc(old)}"></label>` + acts('儲存'), () => {
+    const name = $('fn').value.trim(); if (!name) return false; if (name === old) return;
+    if (p) { if (p === pid) commit([{ op: 'up', id: '@', d: { name } }]); } else send(path, () => db.doc(path).update({ name }));
+  });
+  $('fn').select();
+};
+$('back').onclick = () => { location.hash = pid ? 'f-' + F.folder : 'home'; };
+
+let timer;
+const slow = () => { clearTimeout(timer); timer = setTimeout(() => note('還連不上資料，畫面可能不是最新的；連線恢復後會自動更新。'), 10000); };
+const fresh = s => { if (!s.metadata.fromCache) { clearTimeout(timer); note(''); } };
+const dead = () => { clearTimeout(timer); note('同步已中斷，或你的使用權已被移除。請重新整理頁面。'); ro = true; document.body.classList.add('ro'); status('未同步'); route(); };
+
+function route() {
+  if (!role || !folders || !projects) return;
+  const m = /^#([fp])-([a-z0-9]+)$/.exec(location.hash), id = m?.[1] === 'p' ? m[2] : null;
+  if (E) endEdit(true);
+  if (id !== pid) {
+    if (rolling) rollup();
+    off?.(); off = null; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null;
+    pid = id; closed = new Set(store.get('c:' + id, []));
+  }
+  if (pid && !projects.has(pid)) { off?.(); off = null; pid = null; location.hash = 'home'; return toast('這個專案不存在或已被刪除。'); }
+  const g = m?.[1] === 'f' ? m[2] : null;
+  if (g && !folders.has(g)) { gid = null; location.hash = 'home'; return toast('這個資料夾不存在或已被刪除。'); }
+  if (g !== gid) $('nfname').value = '';
+  gid = g;
+  $('home').hidden = !!pid; $('proj').hidden = !pid; $('back').hidden = !pid && !gid; $('rename').hidden = (!pid && !gid) || ro; $('nf').hidden = ro;
+  $('back').textContent = pid ? '← ' + (folders.get(projects.get(pid).folder)?.name || '總覽') : '← 總覽';
+  if (!pid) {
+    $('title').textContent = gid ? folders.get(gid).name : '專案管理總覽';
+    $('nflabel').textContent = gid ? '建立專案' : '建立資料夾'; $('nfname').placeholder = gid ? '例如：新產品上市' : '例如：行銷部';
+    return home();
+  }
+  if (!pend.has('projects/' + pid)) F = projects.get(pid);
+  if (!off) {
+    slow(); setView(view); setZoom(zoom);
+    const mine = pid;
+    off = db.collection(`projects/${mine}/tasks`).onSnapshot(s => {
+      if (pid !== mine) return;
+      const N = new Map(s.docs.map(d => [d.id, d.data()]));
+      if (loaded) for (const [k, d] of N) if (!pend.has(tpath(k)) && !same(T.get(k), d)) flash.add(k);
+      srv = N; loaded ||= !s.metadata.fromCache; fresh(s); reconcile();
+    }, dead);
+  }
+  draw();
+}
+addEventListener('hashchange', route);
+addEventListener('beforeunload', e => { if (rolling) rollup(); if (pend.size) e.preventDefault(); });
+
+/* ---------- 邀請碼與成員 ---------- */
+function enter(m) {
+  role = m.role; ro = false;
+  document.body.classList.remove('ro'); $('gate').hidden = true; $('top').hidden = false; $('home').hidden = false; home(); status(); slow();
+  const keep = (name, old, s) => { const N = new Map(s.docs.map(d => [d.id, d.data()])); for (const [k, d] of old || []) if (pend.has(name + '/' + k)) N.set(k, d); return N; };
+  const first = (s, old) => s.metadata.fromCache && !old; // 等伺服器確認過才判定有沒有資料
+  db.collection('people').onSnapshot(s => { people = new Map(s.docs.map(d => [d.id, d.data()])); $('acct').textContent = people.get(me)?.name || '我的帳號'; if (!pid) home(); }, dead);
+  db.collection('folders').onSnapshot(s => { if (first(s, folders)) return; folders = keep('folders', folders, s); fresh(s); route(); }, dead);
+  db.collection('projects').onSnapshot(s => { if (first(s, projects)) return; projects = keep('projects', projects, s); fresh(s); route(); }, dead);
+}
+$('gf').onsubmit = async e => {
+  e.preventDefault(); const name = $('gname').value.trim(), code = $('gcode').value.trim(); if (!name || !code) return;
+  const b = e.submitter || $('gf').querySelector('button'); b.disabled = true; $('gmsg').textContent = '正在確認邀請碼…';
+  try { enter(await Store.join(code, name)); }
+  catch (x) { $('gmsg').textContent = x.code === 'bad_code' ? '邀請碼不正確，請向管理者確認。' : '現在連不上，請稍後再試。'; $('gcode').select(); }
+  b.disabled = false;
+};
+$('acct').onclick = async () => {
+  let inv = null, mem = [];
+  if (role === 'admin') try { [inv, mem] = await Promise.all([Store.invite(), Store.members()]); } catch { return toast('讀取成員資料失敗，請再試一次。'); }
+  dialog(`<h2>我的帳號</h2><label>名字<input id="an" required maxlength="40" value="${esc(people.get(me)?.name || '')}"></label>` + (inv ? `
+    <label>成員邀請碼<input id="am" required minlength="8" maxlength="100" autocomplete="off" value="${esc(inv.member)}"></label>
+    <label>管理者邀請碼（可改邀請碼、移除成員、刪除任何專案）<input id="aa" required minlength="8" maxlength="100" autocomplete="off" value="${esc(inv.admin)}"></label>
+    <p class="mut">換掉邀請碼後，已加入的人仍可使用；要停用某人，請移除他並更換邀請碼。</p>
+    ${mem.map(m => `<div class="mem"><span>${esc(who(m.id))}${m.role === 'admin' ? '（管理者）' : ''}</span>${m.id === me ? '你' : `<button type="button" data-kick="${esc(m.id)}">移除</button>`}</div>`).join('')}` : '') +
+    acts('儲存', '<button value="out" formnovalidate>登出此裝置</button>'), k => {
+    if (k === 'out') { if (pend.size) { toast('還有修改正在儲存，請稍後再登出。'); return false; } Store.leave().then(() => { location.hash = ''; location.reload(); }, () => toast('登出失敗，請再試一次。')); return; }
+    const name = $('an').value.trim(); if (!name) return false;
+    if (name !== people.get(me)?.name) send('people/' + me, () => db.doc('people/' + me).set({ name }));
+    if (inv) {
+      const member = $('am').value.trim(), admin = $('aa').value.trim();
+      if (member.length < 8 || admin.length < 8 || member === admin) { toast('兩組邀請碼都要至少 8 個字，而且不能相同。'); return false; }
+      if (member !== inv.member || admin !== inv.admin) Store.setInvite({ member, admin }).then(() => toast('邀請碼已更新。'), () => toast('邀請碼沒有更新，請再試一次。'));
+    }
+  });
+  $('dlg').querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure) { b.disabled = true; try { await Store.kick(b.dataset.kick); b.parentNode.remove(); } catch { b.disabled = false; toast('移除失敗，請再試一次。'); } }
+    else { b.dataset.sure = 1; b.textContent = '確定移除'; }
+  });
+};
+async function start() {
+  $('gs').style.width = store.get('sash', '52%');
+  try {
+    const s = await Store.init(); db = Store.db; me = s.uid;
+    if (s.member) return enter(s.member);
+    $('gmsg').textContent = '輸入管理者給你的邀請碼。這台裝置之後會記住你。'; $('gfields').hidden = false; $('gname').focus();
+  } catch (e) { console.error(e); $('gmsg').textContent = e.code === 'no_config' ? '這個網站還沒有設定 Firebase，請看 README 的設定步驟。' : '連不上資料庫，請檢查網路後重新整理。'; }
+}
+start();
+}

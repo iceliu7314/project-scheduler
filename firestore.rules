@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function docPath(c, id) { return /databases/$(database)/documents/$(c)/$(id); }
+    function uid() { return request.auth.uid; }
+    function joined() { return request.auth != null && exists(docPath('members', uid())); }
+    function admin() { return joined() && get(docPath('members', uid())).data.role == 'admin'; }
+    function invite() { return get(docPath('config', 'invite')).data; }
+    function named() { return request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80; }
+
+    function codes() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['member', 'admin'])
+        && d.member is string && d.member.size() >= 8 && d.admin is string && d.admin.size() >= 8 && d.member != d.admin;
+    }
+
+    // 邀請碼：只有管理者讀得到、改得了；第一次由 dev/setup.mjs 建立
+    match /config/invite {
+      allow get: if admin();
+      allow update: if admin() && codes();
+      // 只有文件還不存在時才算 create，所以部署規則後要立刻執行 dev/setup.mjs；之後沒人能再建立
+      allow create: if request.auth != null && codes();
+    }
+    // 加入：寫入自己的成員文件時，邀請碼必須與角色相符
+    match /members/{id} {
+      allow get: if request.auth != null && (uid() == id || admin());
+      allow list: if admin();
+      allow create, update: if request.auth != null && uid() == id
+        && request.resource.data.keys().hasOnly(['code', 'role'])
+        && ((request.resource.data.role == 'member' && request.resource.data.code == invite().member)
+         || (request.resource.data.role == 'admin' && request.resource.data.code == invite().admin));
+      allow delete: if request.auth != null && (uid() == id || admin());
+    }
+    match /people/{id} {
+      allow read: if joined();
+      allow create, update: if joined() && uid() == id && request.resource.data.keys().hasOnly(['name']) && named();
+    }
+    match /folders/{id} {
+      allow read: if joined();
+      allow create: if joined() && request.resource.data.by == uid() && named();
+      allow update: if joined() && request.resource.data.by == resource.data.by && named();
+      allow delete: if joined() && (resource.data.by == uid() || admin());
+    }
+    match /projects/{id} {
+      allow read: if joined();
+      allow create: if joined() && request.resource.data.by == uid() && named();
+      allow update: if joined() && request.resource.data.by == resource.data.by && named();
+      allow delete: if joined() && (resource.data.by == uid() || admin());
+      match /tasks/{task} { allow read, write: if joined(); }
+    }
+  }
+}

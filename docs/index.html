@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>專案管理總覽</title>
+<meta name="description" content="用邀請碼進入的多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top" hidden>
+  <button id="back" type="button" hidden>← 返回</button>
+  <h1 id="title">專案管理總覽</h1>
+  <button id="rename" type="button" hidden>改名</button>
+  <span id="sync" role="status"></span>
+  <button id="acct" type="button">我的帳號</button>
+</header>
+<p id="note" role="status" hidden></p>
+
+<main id="gate">
+  <form id="gf">
+    <h1>專案管理總覽</h1>
+    <p id="gmsg" role="status">正在連線…</p>
+    <div id="gfields" hidden>
+      <label>你的名字<input id="gname" required maxlength="40" autocomplete="name"></label>
+      <label>邀請碼<input id="gcode" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <button class="pri">進入總覽</button>
+    </div>
+  </form>
+</main>
+
+<main id="home" hidden>
+  <form id="nf">
+    <label for="nfname" id="nflabel">建立資料夾</label>
+    <div><input id="nfname" maxlength="80" autocomplete="off"><button class="pri">建立</button></div>
+  </form>
+  <div id="flist"></div>
+</main>
+
+<main id="proj" hidden>
+  <div id="bar" role="toolbar" aria-label="任務工具">
+    <span class="ed"><button data-a="add" class="pri">＋ 任務</button></span>
+    <span class="ed"><button data-a="indent" title="成為上一個任務的子任務 (Alt+Shift+→)">降階 →</button><button data-a="outdent" title="Alt+Shift+←">← 升階</button><button data-a="wrap" title="把選取的任務包進新的摘要任務">建立摘要</button></span>
+    <span class="ed"><button data-a="link" title="依序連結選取的任務（完成後才開始）">連結</button><button data-a="unlink" title="移除選取任務的前置作業">取消連結</button></span>
+    <span class="ed"><button data-a="up" aria-label="上移">↑</button><button data-a="down" aria-label="下移">↓</button><button data-a="del">刪除</button></span>
+    <span class="ed"><button data-a="undo" id="undo" title="Ctrl+Z">復原</button><button data-a="redo" id="redo" title="Ctrl+Y">重做</button></span>
+    <span class="ed"><button data-a="col">＋ 欄位</button><button data-a="cal">行事曆</button></span>
+    <span class="seg" id="views"><button data-v="grid">表格</button><button data-v="both">並排</button><button data-v="gantt">甘特圖</button></span>
+    <span class="seg" id="zooms"><button data-z="d">日</button><button data-z="w">週</button><button data-z="m">月</button></span>
+    <span><button data-a="today">今天</button></span>
+  </div>
+  <div id="split">
+    <section id="gs" aria-label="任務表格">
+      <div id="gh"></div>
+      <div id="gw"><div id="gb"></div>
+        <input id="ed" class="cell" autocomplete="off" spellcheck="false">
+        <input id="dt" class="cell" type="date" hidden>
+        <select id="sl" class="cell" hidden></select>
+      </div>
+      <div id="empty" hidden>
+        <h2>從第一個任務開始</h2>
+        <p>點上面的空白列直接輸入名稱，按 Enter 接著輸入下一個。</p>
+        <button id="sample" type="button">填入範例任務</button>
+      </div>
+    </section>
+    <div id="sash" role="separator" aria-orientation="vertical" aria-label="調整表格寬度"></div>
+    <section id="cs" aria-label="甘特圖"><div id="ch"></div><div id="cb"></div></section>
+  </div>
+</main>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status"></div>
+<script src="schedule.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
