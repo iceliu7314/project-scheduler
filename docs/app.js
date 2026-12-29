@@ -1,4 +1,5 @@
-import { Store } from './store.js?v=20261229104039';
+import { makePages, svgUrl, toPdf } from './export.js?v=20261229104757';
+import { Store } from './store.js?v=20261229104757';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -176,7 +177,8 @@ const A = {
     const i = R(ids[0]).n - 1;
     if (commit(ids.map(id => ({ op: 'del', id })))) { sel.clear(); pick(sch.rows[Math.min(i, sch.rows.length - 1)]?.id || '+', 'name'); toast(`已刪除 ${ids.length} 個任務，可按「復原」救回。`); }
   },
-  undo: stepBack, redo: stepOn,
+  undo() { undo.length ? stepBack() : toast('沒有可以復原的動作。'); }, redo() { redo.length ? stepOn() : toast('沒有可以重做的動作。'); },
+  pdf() { pdfDialog(); },
   col() { colDialog(null); }, cal() { calDialog(); },
   today() { if (view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both'); goto(Sched.today()); }
 };
@@ -346,7 +348,7 @@ function startEdit(typed) {
   if (c.t === 'date' && !typed) { el = dt; dt.value = raw; }
   else if (c.t === 'list') { el = sl; ed.value = ''; const o = [...c.opts]; if (raw && !o.includes(raw)) o.push(raw); sl.innerHTML = ['', ...o].map(v => `<option value="${esc(v)}"${v === raw ? ' selected' : ''}>${esc(v || '（無）')}</option>`).join(''); }
   else if (!typed) ed.value = raw;
-  E = { id, col, el }; place(); el.focus({ preventScroll: true });
+  E = { id, col, el, was: typed ? null : el.value }; place(); el.focus({ preventScroll: true });
 }
 function stopEdit() { E = null; ed.value = ''; place(); }
 function endEdit(save) {
@@ -386,6 +388,14 @@ function step(di, dj) {
 }
 ed.addEventListener('compositionstart', () => { if (!E) startEdit(true); });
 ed.addEventListener('input', () => { if (!E) startEdit(true); });
+// Ctrl+Z／Ctrl+Y：專案頁任何地方都有效；正在打字時先復原文字
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || !pid || ro || drag || $('dlg').open) return;
+  const z = e.code === 'KeyZ' || e.key.toLowerCase() === 'z', y = e.code === 'KeyY' || e.key.toLowerCase() === 'y'; if (!z && !y) return;
+  if (E) { if (E.el.value !== E.was) return; endEdit(false); }
+  else if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target !== ed) return;
+  e.preventDefault(); hide(); y || e.shiftKey ? A.redo() : A.undo(); focusCell();
+});
 function keys(e) {
   if (e.isComposing || e.keyCode === 229) return;
   const k = e.key, mod = e.ctrlKey || e.metaKey, stop = () => e.preventDefault();
@@ -395,10 +405,7 @@ function keys(e) {
     else if (k === 'Escape') { stop(); endEdit(false); focusCell(); }
     return;
   }
-  if (mod && !e.altKey) {
-    if (k.toLowerCase() === 'z') { stop(); e.shiftKey ? stepOn() : stepBack(); } else if (k.toLowerCase() === 'y') { stop(); stepOn(); }
-    return;
-  }
+  if (mod && !e.altKey) return; // 復原與重做由整頁的快速鍵處理
   if (e.altKey) { if (e.shiftKey && k === 'ArrowRight') { stop(); A.indent(); } else if (e.shiftKey && k === 'ArrowLeft') { stop(); A.outdent(); } return; }
   const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[k];
   if (mv) { stop(); step(...mv); }
@@ -484,25 +491,36 @@ let skip = false; // 放開拖曳後的那一下 click 不算點選
 const after = (to, live) => { const s = sibs(to.par); return s.slice(s.indexOf(to.before)).find(k => !live.includes(k)) ?? null; };
 $('gb').addEventListener('click', e => { if (skip) e.stopImmediatePropagation(); }, true);
 
-/* 右鍵選單 */
-const menu = $('menu'), hide = () => { menu.hidden = true; };
+/* 選單：工具列下拉與右鍵共用 */
+const menu = $('menu'); let from = null;
+const hide = () => { menu.hidden = true; from?.setAttribute('aria-expanded', 'false'); from = null; };
+const MENUS = {
+  edit: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], ['wrap', '把選取的包成摘要任務'], null, ['up', '上移'], ['down', '下移'], null, ['link', '依序連結選取的任務'], ['unlink', '移除前置作業'], null, ['del', '刪除任務']],
+  proj: [['col', '新增欄位'], ['cal', '行事曆與休假日'], ['rename', '專案名稱']],
+  row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['del', '刪除任務']]
+};
+function popup(name, x, y, btn) {
+  menu.innerHTML = MENUS[name].map(m => m ? `<button role="menuitem" data-m="${m[0]}">${m[1]}${m[2] ? `<kbd>${m[2]}</kbd>` : ''}</button>` : '<hr>').join('');
+  menu.hidden = false; from = btn || null; from?.setAttribute('aria-expanded', 'true');
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+  menu.querySelector('button').focus({ preventScroll: true });
+}
+A.above = () => cur && cur.id !== '+' ? insert(cur.id, -1) : A.add();
+A.below = () => A.add();
+A.rename = () => $('rename').click();
 $('gb').addEventListener('contextmenu', e => {
   const id = e.target.closest('.r')?.dataset.id; if (ro || !id || id === '+' || drag) return;
   e.preventDefault(); if (E) { endEdit(true); C = cols(); rows = visible(); }
   if (!T.has(id)) return;
-  pick(id, 'name', sel.has(id));
-  menu.innerHTML = [['above', '在上方插入任務'], ['below', '在下方插入任務'], ['up', '上移'], ['down', '下移'], ['indent', '降階'], ['outdent', '升階'], ['del', '刪除']].map(([k, n]) => `<button role="menuitem" data-m="${k}">${n}</button>`).join('');
-  menu.hidden = false; menu.dataset.id = id;
-  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + 'px'; menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px';
-  menu.firstChild.focus({ preventScroll: true });
+  pick(id, 'name', sel.has(id)); popup('row', e.clientX, e.clientY);
 });
-menu.onclick = e => { const k = e.target.dataset.m, id = menu.dataset.id; if (!k) return; hide(); if (!T.has(id)) return; if (k === 'above') insert(id, -1); else if (k === 'below') insert(id, 1); else { A[k](); focusCell(); } };
+menu.onclick = e => { const k = e.target.closest('button')?.dataset.m; if (!k) return; hide(); A[k](); if (!E && !$('dlg').open) focusCell(); };
 menu.onkeydown = e => {
-  const b = [...menu.children], i = b.indexOf(document.activeElement);
-  if (e.key === 'Escape') { hide(); focusCell(); } else if (e.key === 'ArrowDown') b[(i + 1) % b.length].focus(); else if (e.key === 'ArrowUp') b[(i + b.length - 1) % b.length].focus(); else return;
-  e.preventDefault();
+  const b = [...menu.querySelectorAll('button')], i = b.indexOf(document.activeElement);
+  if (e.key === 'Escape' || e.key === 'Tab') { hide(); focusCell(); } else if (e.key === 'ArrowDown') b[(i + 1) % b.length].focus(); else if (e.key === 'ArrowUp') b[(i + b.length - 1) % b.length].focus(); else return;
+  e.preventDefault(); e.stopPropagation();
 };
-addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target)) hide(); }, true);
+addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target) && !from?.contains(e.target)) hide(); }, true);
 $('gs').addEventListener('scroll', hide, { passive: true });
 
 $('gh').addEventListener('click', e => { const b = e.target.closest('[data-col]'); if (b) { if (E) endEdit(true); colDialog(b.dataset.col || null); } });
@@ -524,16 +542,17 @@ $('cs').addEventListener('scroll', () => { $('gs').scrollTop = $('cs').scrollTop
 let org = Sched.today() - 14, end = org + 60, px = 28, once = false;
 const X = n => (n - org) * px;
 const goto = n => { $('cs').scrollLeft = X(n) - $('cs').clientWidth / 4; };
-const box = r => r.ms ? { a: X(r.ds) + px / 2 - 8, b: X(r.ds) + px / 2 + 8, c: X(r.ds) + px / 2 } : { a: X(r.ds), b: Math.max(X(r.ds) + 4, X(r.de + 1)), c: X(r.ds) + 6 };
-function wire(p, s, ty, y1, y2) {
-  const x1 = ty[0] === 'F' ? p.b : p.a, x2 = ty[1] === 'F' ? s.b : s.a, dn = y2 > y1, mid = y2 + (dn ? -RH / 2 : RH / 2);
+// x：日期換算位置，u：一天的寬度，k：縮放（匯出 PDF 時用）
+const box = (r, x = X, u = px, k = 1) => r.ms ? { a: x(r.ds) + u / 2 - 8 * k, b: x(r.ds) + u / 2 + 8 * k, c: x(r.ds) + u / 2 } : { a: x(r.ds), b: Math.max(x(r.ds) + 4 * k, x(r.de + 1)), c: x(r.ds) + 6 * k };
+function wire(p, s, ty, y1, y2, rh = RH, k = 1) {
+  const x1 = ty[0] === 'F' ? p.b : p.a, x2 = ty[1] === 'F' ? s.b : s.a, dn = y2 > y1, mid = y2 + (dn ? -rh / 2 : rh / 2);
   if (ty === 'FS') {
-    if (s.c >= x1 + 2) return `M${x1} ${y1}H${s.c}V${y2 + (dn ? -10 : 10)}`;
-    return `M${x1} ${y1}h8V${mid}H${x2 - 12}V${y2}H${x2 - 1}`;
+    if (s.c >= x1 + 2 * k) return `M${x1} ${y1}H${s.c}V${y2 + (dn ? -10 : 10) * k}`;
+    return `M${x1} ${y1}h${8 * k}V${mid}H${x2 - 12 * k}V${y2}H${x2 - k}`;
   }
-  if (ty === 'SS') return `M${x1} ${y1}H${Math.min(x1, x2) - 12}V${y2}H${x2 - 1}`;
-  if (ty === 'FF') return `M${x1} ${y1}H${Math.max(x1, x2) + 12}V${y2}H${x2 + 1}`;
-  return `M${x1} ${y1}h-8V${mid}H${x2 + 12}V${y2}H${x2 + 1}`;
+  if (ty === 'SS') return `M${x1} ${y1}H${Math.min(x1, x2) - 12 * k}V${y2}H${x2 - k}`;
+  if (ty === 'FF') return `M${x1} ${y1}H${Math.max(x1, x2) + 12 * k}V${y2}H${x2 + k}`;
+  return `M${x1} ${y1}h${-8 * k}V${mid}H${x2 + 12 * k}V${y2}H${x2 + k}`;
 }
 function gantt() {
   if (!pid || !F || view === 'grid' || drag) return;
@@ -610,11 +629,59 @@ $('cb').addEventListener('pointerdown', e => {
 });
 addEventListener('resize', () => { if (innerWidth < 600 && view === 'both') setView('grid'); else draw(); });
 
+/* ---------- 匯出 PDF ---------- */
+function pdfDialog() {
+  const list = visible(), all = cols(), t = totals([[pid, { sum: null }]]), top = sch.rows.filter(r => r.par === null), w = top.reduce((a, r) => a + r.w, 0);
+  const range = top.length ? `${show(Math.min(...top.map(r => r.ds)))} – ${show(Math.max(...top.map(r => r.de)))}` : t.range, by = new Map(sch.by), cal = sch.cal, name = F.name;
+  const d = {
+    title: name, sub: `${folders.get(F.folder)?.name || ''}　${range}　進度 ${w ? Math.round(top.reduce((a, r) => a + r.wp, 0) / w) : 0}%`, date: show(Sched.today()), today: Sched.today(),
+    rows: list, cols: all, work: cal.work, box, wire,
+    text: (r, c) => c.t === 'check' ? (r.t.x?.[c.x] ? '✓' : '') : c.k === 'preds' ? Sched.fmtPreds(r.t, by) : String(text(r, c))
+  };
+  const o = { mode: view, paper: store.get('paper', 'A4'), portrait: false, keys: new Set() };
+  const radio = (n, L, v) => `<div class="opt" role="radiogroup" aria-label="${n}">${L.map(([k, l]) => `<label><input type="radio" name="${n}" value="${k}"${k === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
+  dialog(`<div class="pdf"><div class="side"><h2>匯出 PDF</h2><h3>內容</h3>${radio('內容', [['grid', '表格'], ['both', '表格＋甘特圖'], ['gantt', '甘特圖']], o.mode)}
+    <h3>紙張</h3>${radio('紙張', [['A4', 'A4'], ['A3', 'A3']], o.paper)}${radio('方向', [['l', '橫向'], ['p', '直向']], 'l')}
+    <div id="pc"><h3>表格欄位</h3><div class="cks">${all.map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></div>
+    ${list.length < sch.rows.length ? '<p class="mut">收合起來的子任務不會印出。</p>' : ''}
+    <p id="pm" role="status"></p><div class="act"><button value="x" formnovalidate>關閉</button><button class="pri" value="ok">下載 PDF</button></div></div>
+    <div id="pv" tabindex="0" aria-label="預覽"></div></div>`, () => { if (!busy) save(); return false; });
+  const dlg = $('dlg'), form = dlg.firstChild; dlg.classList.add('wide');
+  let pages = [], urls = [], busy = false, closed = false;
+  const drop = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; };
+  dlg.addEventListener('close', () => { closed = true; dlg.classList.remove('wide'); drop(); }, { once: true });
+  const draw = () => {
+    drop(); pages = makePages(d, o); urls = pages.map(svgUrl);
+    $('pc').hidden = o.mode === 'gantt'; $('pm').textContent = `共 ${pages.length} 頁`;
+    $('pv').innerHTML = urls.map((u, i) => `<img src="${u}" alt="第 ${i + 1} 頁預覽" width="${pages[i].mw}" height="${pages[i].mh}">`).join(''); $('pv').scrollTop = 0;
+  };
+  const preset = () => { o.keys = new Set(o.mode === 'both' ? ['n', 'name', 'dur', 'start', 'end'] : all.map(c => c.k)); form.querySelectorAll('.cks input').forEach(i => { i.checked = o.keys.has(i.value); }); };
+  form.onchange = e => {
+    const { name: n, value: v, type } = e.target;
+    if (type === 'checkbox') { e.target.checked ? o.keys.add(v) : o.keys.delete(v); if (!o.keys.size) { o.keys.add(v); e.target.checked = true; toast('至少要保留一個欄位。'); } }
+    else if (n === '內容') { o.mode = v; preset(); } else if (n === '紙張') { o.paper = v; store.set('paper', v); } else o.portrait = v === 'p';
+    draw();
+  };
+  async function save() {
+    busy = true; const b = form.querySelector('.act .pri'); b.disabled = true;
+    try {
+      const f = await toPdf(pages, name, (i, n) => { $('pm').textContent = `正在製作第 ${i} / ${n} 頁…`; }); if (closed) return;
+      const a = document.createElement('a'), u = URL.createObjectURL(f);
+      a.href = u; a.download = `${name.replace(/[\\/:*?"<>|]/g, '_')}_${d.date.replaceAll('/', '')}.pdf`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+      $('pm').textContent = `已下載 ${a.download}`;
+    } catch (x) { console.error(x); if (!closed) $('pm').textContent = '這個瀏覽器無法製作 PDF，請更新瀏覽器或改用 Chrome、Edge。'; }
+    busy = false; b.disabled = false;
+  }
+  preset(); draw(); form.querySelector('.opt :checked').focus();
+}
+
 /* ---------- 工具列 ---------- */
 $('bar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
 $('bar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (E) { endEdit(true); C = cols(); rows = visible(); }
+  if (b.dataset.menu) { const o = from === b; hide(); if (!o) { const q = b.getBoundingClientRect(); popup(b.dataset.menu, q.left, q.bottom + 4, b); } return; }
+  hide();
   if (b.dataset.v) setView(b.dataset.v); else if (b.dataset.z) setZoom(b.dataset.z); else A[b.dataset.a]();
   if (!E && !$('dlg').open) focusCell();
 });

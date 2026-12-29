@@ -104,3 +104,23 @@ dialog input[type=checkbox]{width:20px;height:20px;vertical-align:-4px;margin-ri
 #drop{position:absolute;z-index:4;height:4px;background:var(--now);pointer-events:none}
 #menu{position:fixed;z-index:15;display:grid;min-width:170px;padding:4px;background:var(--bg);border:1px solid var(--mut);border-radius:4px;box-shadow:0 6px 20px #0004}
 #menu button{border:0;text-align:start;height:36px}#menu button:hover,#menu button:focus{background:var(--pale)}
+#menu hr{width:100%;margin:4px 0;border:0;border-top:1px solid var(--line)}
+#menu button{display:flex;justify-content:space-between;gap:24px;align-items:center}
+kbd{font:13px Inter,sans-serif;color:var(--mut)}
+#bar [aria-expanded=true]{background:var(--sel)}
+dialog.wide{width:min(1200px,calc(100vw - 32px));height:min(860px,calc(100dvh - 32px));max-width:none;max-height:none;padding:0;overflow:hidden}
+.wide form,.pdf{height:100%}.pdf{display:grid;grid-template-columns:270px minmax(0,1fr)}
+.side{padding:20px;overflow:auto;border-right:1px solid var(--line)}.side h3{margin:16px 0 6px;font-size:14px}
+.opt{display:flex;margin-bottom:6px}.opt label{flex:auto;margin:0;cursor:pointer}
+dialog .opt input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
+.opt span{display:block;padding:7px 6px;border:1px solid var(--line);margin-right:-1px;text-align:center;font-size:14px;white-space:nowrap}
+.opt :checked+span{background:var(--pri);border-color:var(--pri);color:#fff}.opt :focus-visible+span{outline:2px solid var(--act);outline-offset:2px}
+.cks{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.cks label{margin:0;padding:4px 0;font-weight:400;overflow-wrap:anywhere}
+.side p{margin:12px 0 0;font-size:14px;overflow-wrap:anywhere}
+#pv{overflow:auto;padding:20px;background:#dfe9e1;display:grid;gap:18px;align-content:start}
+#pv img{display:block;width:100%;height:auto;background:#fff;box-shadow:0 1px 6px #0003}
+@media(max-width:700px){.pdf{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{max-height:52dvh;border-right:0;border-bottom:1px solid var(--line);padding:14px}#pv{padding:12px}}
+#title{min-width:0}#top button,#top #sync{flex:none;white-space:nowrap}
+.side .act{position:sticky;bottom:-20px;background:var(--bg);padding:10px 0 20px;margin-bottom:-20px}
+@media(max-width:700px){.side .act{bottom:-14px;padding-bottom:12px;margin-bottom:-14px}}
+@media(max-width:480px){#top{gap:6px;padding-inline:10px}}
