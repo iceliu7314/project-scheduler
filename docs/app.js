@@ -669,8 +669,8 @@ $('acct').onclick = async () => {
   let inv = null, mem = [];
   if (role === 'admin') try { [inv, mem] = await Promise.all([Store.invite(), Store.members()]); } catch { return toast('讀取成員資料失敗，請再試一次。'); }
   dialog(`<h2>我的帳號</h2><label>名字<input id="an" required maxlength="40" value="${esc(people.get(me)?.name || '')}"></label>` + (inv ? `
-    <label>成員邀請碼<input id="am" required minlength="8" maxlength="100" autocomplete="off" value="${esc(inv.member)}"></label>
-    <label>管理者邀請碼（可改邀請碼、移除成員、刪除任何專案）<input id="aa" required minlength="8" maxlength="100" autocomplete="off" value="${esc(inv.admin)}"></label>
+    <label>成員邀請碼<input id="am" required minlength="6" maxlength="100" autocomplete="off" value="${esc(inv.member)}"></label>
+    <label>管理者邀請碼（可改邀請碼、移除成員、刪除任何專案）<input id="aa" required minlength="6" maxlength="100" autocomplete="off" value="${esc(inv.admin)}"></label>
     <p class="mut">換掉邀請碼後，已加入的人仍可使用；要停用某人，請移除他並更換邀請碼。</p>
     ${mem.map(m => `<div class="mem"><span>${esc(who(m.id))}${m.role === 'admin' ? '（管理者）' : ''}</span>${m.id === me ? '你' : `<button type="button" data-kick="${esc(m.id)}">移除</button>`}</div>`).join('')}` : '') +
     acts('儲存', '<button value="out" formnovalidate>登出此裝置</button>'), k => {
@@ -679,7 +679,7 @@ $('acct').onclick = async () => {
     if (name !== people.get(me)?.name) send('people/' + me, () => db.doc('people/' + me).set({ name }));
     if (inv) {
       const member = $('am').value.trim(), admin = $('aa').value.trim();
-      if (member.length < 8 || admin.length < 8 || member === admin) { toast('兩組邀請碼都要至少 8 個字，而且不能相同。'); return false; }
+      if (member.length < 6 || admin.length < 6 || member === admin) { toast('兩組邀請碼都要至少 6 個字，而且不能相同。'); return false; }
       if (member !== inv.member || admin !== inv.admin) Store.setInvite({ member, admin }).then(() => toast('邀請碼已更新。'), () => toast('邀請碼沒有更新，請再試一次。'));
     }
   });
