@@ -1,4 +1,4 @@
-import { Store } from './store.js?v=20261229102638';
+import { Store } from './store.js?v=20261229104039';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -628,7 +628,8 @@ $('sample').onclick = () => {
 /* ---------- 總覽與資料夾頁 ---------- */
 const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' && Object.keys({ ...a, ...b }).every(k => same(a[k], b[k])));
 const who = id => people.get(id)?.name || '已離開的成員';
-const canDel = d => !ro && (role === 'admin' || d.by === me);
+const canDel = d => !cut && (role === 'admin' || d.by === me); // 擁有者或管理者：可編輯、可刪除
+let cut = false; // 同步中斷後一律唯讀
 const inFolder = id => [...projects].filter(([, p]) => p.folder === id);
 const newest = L => L.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
 function totals(L) { // 多個專案合計：起訖與依工期加權的進度
@@ -675,7 +676,8 @@ async function wipe(id) {
 }
 $('rename').onclick = () => {
   const old = pid ? F.name : folders.get(gid).name, p = pid, path = pid ? null : 'folders/' + gid;
-  dialog(`<h2>${pid ? '專案' : '資料夾'}名稱</h2><label>名稱<input id="fn" required maxlength="80" value="${esc(old)}"></label>` + acts('儲存'), () => {
+  dialog(`<h2>${pid ? '專案' : '資料夾'}名稱</h2><label>名稱<input id="fn" required maxlength="80" value="${esc(old)}"></label>` + (p && role === 'admin' ? `<label>專案擁有者（除了管理者，只有他能編輯）<select id="fo">${[...new Set([F.by, ...people.keys()])].map(id => `<option value="${esc(id)}"${id === F.by ? ' selected' : ''}>${esc(who(id))}</option>`).join('')}</select></label>` : '') + acts('儲存'), () => {
+    const by = $('fo')?.value; if (by && p === pid && by !== F.by) send('projects/' + p, () => db.doc('projects/' + p).update({ by }));
     const name = $('fn').value.trim(); if (!name) return false; if (name === old) return;
     if (p) { if (p === pid) commit([{ op: 'up', id: '@', d: { name } }]); } else send(path, () => db.doc(path).update({ name }));
   });
@@ -686,7 +688,7 @@ $('back').onclick = () => { location.hash = pid ? 'f-' + F.folder : 'home'; };
 let timer;
 const slow = () => { clearTimeout(timer); timer = setTimeout(() => note('還連不上資料，畫面可能不是最新的；連線恢復後會自動更新。'), 10000); };
 const fresh = s => { if (!s.metadata.fromCache) { clearTimeout(timer); note(''); } };
-const dead = () => { clearTimeout(timer); note('同步已中斷，或你的使用權已被移除。請重新整理頁面。'); ro = true; document.body.classList.add('ro'); status('未同步'); route(); };
+const dead = () => { clearTimeout(timer); note('同步已中斷，或你的使用權已被移除。請重新整理頁面。'); cut = true; route(); status('未同步'); };
 
 function route() {
   if (!role || !folders || !projects) return;
@@ -702,7 +704,13 @@ function route() {
   if (g && !folders.has(g)) { gid = null; location.hash = 'home'; return toast('這個資料夾不存在或已被刪除。'); }
   if (g !== gid) $('nfname').value = '';
   gid = g;
-  $('home').hidden = !!pid; $('proj').hidden = !pid; $('back').hidden = !pid && !gid; $('rename').hidden = (!pid && !gid) || ro; $('nf').hidden = ro;
+  $('home').hidden = !!pid; $('proj').hidden = !pid; $('back').hidden = !pid && !gid; $('nf').hidden = cut;
+  const doc = pid ? projects.get(pid) : gid ? folders.get(gid) : null;
+  ro = cut || !!(pid && !canDel(doc)); document.body.classList.toggle('ro', ro);
+  if (ro && E) stopEdit();
+  $('rename').hidden = !doc || !canDel(doc);
+  $('own').hidden = !pid || !ro || cut; $('own').textContent = pid ? `這是${who(doc.by)}的專案，你只能檢視。` : '';
+  status(cut ? '未同步' : '');
   $('back').textContent = pid ? '← ' + (folders.get(projects.get(pid).folder)?.name || '總覽') : '← 總覽';
   if (!pid) {
     $('title').textContent = gid ? folders.get(gid).name : '專案管理總覽';
@@ -740,7 +748,7 @@ function got(k, s) {
 function enter(m) {
   role = m.role; ro = false;
   document.body.classList.remove('ro'); $('gate').hidden = true; $('top').hidden = false; $('home').hidden = false; home(); status(); slow();
-  db.collection('people').onSnapshot(s => { people = new Map(s.docs.map(d => [d.id, d.data()])); $('acct').textContent = people.get(me)?.name || '我的帳號'; if (!pid) home(); }, dead);
+  db.collection('people').onSnapshot(s => { people = new Map(s.docs.map(d => [d.id, d.data()])); $('acct').textContent = people.get(me)?.name || '我的帳號'; if (!pid) home(); else route(); }, dead);
   db.collection('folders').onSnapshot(s => got('folders', s), dead);
   db.collection('projects').onSnapshot(s => got('projects', s), dead);
 }

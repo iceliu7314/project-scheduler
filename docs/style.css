@@ -18,7 +18,7 @@ button:disabled{opacity:.4;cursor:default}
 #top h1{margin:0;font:600 21px/1.2 "Space Grotesk","Noto Sans TC","Microsoft JhengHei",sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #top button{background:transparent;border-color:#2a7a4b80;color:inherit;height:32px;padding:0 9px}#top button:hover{background:#ffffff99}
 #sync{margin-left:auto;font-size:13px;white-space:nowrap}
-#note{margin:0;padding:8px 16px;background:var(--pale);font-size:14px}
+#note,#own{margin:0;padding:8px 16px;background:var(--pale);font-size:14px}
 #upd{display:flex;align-items:center;gap:12px;margin:0;padding:6px 16px;background:var(--pale);border-bottom:1px solid var(--line);font-size:14px}
 #home{flex:1;overflow:auto;width:100%;max-width:1000px;margin:0 auto;padding:clamp(24px,5vw,56px) 16px}
 #nf label{display:block;font:600 clamp(26px,4vw,36px)/1.15 "Space Grotesk","Noto Sans TC",sans-serif;margin-bottom:16px}

@@ -37,18 +37,24 @@ service cloud.firestore {
       allow create, update: if joined() && uid() == id && request.resource.data.keys().hasOnly(['name']) && named();
       allow delete: if joined() && (uid() == id || admin());
     }
+    // 擁有者（by）或管理者才能改；所有成員都看得到。只有管理者能把擁有者換成別人
+    function mine(d) { return joined() && (d.by == uid() || admin()); }
+    function keepsOwner() { return request.resource.data.by == resource.data.by || (admin() && exists(docPath('members', request.resource.data.by))); }
     match /folders/{id} {
       allow read: if joined();
       allow create: if joined() && request.resource.data.by == uid() && named();
-      allow update: if joined() && request.resource.data.by == resource.data.by && named();
-      allow delete: if joined() && (resource.data.by == uid() || admin());
+      allow update: if mine(resource.data) && request.resource.data.by == resource.data.by && named();
+      allow delete: if mine(resource.data);
     }
     match /projects/{id} {
       allow read: if joined();
       allow create: if joined() && request.resource.data.by == uid() && named();
-      allow update: if joined() && request.resource.data.by == resource.data.by && named();
-      allow delete: if joined() && (resource.data.by == uid() || admin());
-      match /tasks/{task} { allow read, write: if joined(); }
+      allow update: if mine(resource.data) && keepsOwner() && named();
+      allow delete: if mine(resource.data);
+      match /tasks/{task} {
+        allow read: if joined();
+        allow write: if mine(get(docPath('projects', id)).data);
+      }
     }
   }
 }

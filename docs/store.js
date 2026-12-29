@@ -1,5 +1,5 @@
 // 與 Firebase 溝通的唯一一層：匿名登入 + 邀請碼 + Firestore 即時同步。
-import { firebaseConfig } from './firebase-config.js?v=20261229102638';
+import { firebaseConfig } from './firebase-config.js?v=20261229104039';
 const V = 'https://www.gstatic.com/firebasejs/13.5.1/';
 let fs, au, auth, dbi, uid;
 
