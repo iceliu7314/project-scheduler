@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <title>專案管理總覽</title>
 <meta name="description" content="用邀請碼進入的多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
+<meta name="version" content="20261229102638">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261229102638">
 </head>
 <body>
 <header id="top" hidden>
@@ -17,6 +18,7 @@
   <span id="sync" role="status"></span>
   <button id="acct" type="button">我的帳號</button>
 </header>
+<p id="upd" role="status" hidden>網站有新版本。<button type="button" class="pri">立即更新</button></p>
 <p id="note" role="status" hidden></p>
 
 <main id="gate">
@@ -73,7 +75,7 @@
 <dialog id="dlg"></dialog>
 <div id="menu" role="menu" hidden></div>
 <div id="toast" role="status"></div>
-<script src="schedule.js"></script>
-<script type="module" src="app.js"></script>
+<script src="schedule.js?v=20261229102638"></script>
+<script type="module" src="app.js?v=20261229102638"></script>
 </body>
 </html>

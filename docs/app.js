@@ -1,4 +1,4 @@
-import { Store } from './store.js';
+import { Store } from './store.js?v=20261229102638';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -774,6 +774,22 @@ $('acct').onclick = async () => {
     else { b.dataset.sure = 1; b.textContent = '確定移除'; }
   });
 };
+/* ---------- 新版本檢查 ---------- */
+const VER = document.querySelector('meta[name=version]').content;
+async function check(boot) {
+  try {
+    const r = await fetch('version.txt', { cache: 'no-store' }), v = (await r.text()).trim();
+    if (!r.ok || !/^\d+$/.test(v) || v <= VER) return;
+    let tried = null; try { tried = sessionStorage.getItem('ps:upd'); sessionStorage.setItem('ps:upd', v); } catch { tried = v; }
+    if (boot && tried !== v) return location.reload(); // 剛開啟、還沒輸入東西，直接換新版；同一版只試一次
+    $('upd').hidden = false;
+  } catch {} // 離線時略過
+}
+$('upd').querySelector('button').onclick = () => { if (E) endEdit(true); if (pend.size) return toast('還有修改正在儲存，請稍後再更新。'); location.reload(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+setInterval(check, 300000);
+check(true);
+
 async function start() {
   $('gs').style.width = store.get('sash', '52%');
   try {
