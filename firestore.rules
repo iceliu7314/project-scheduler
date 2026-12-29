@@ -1,4 +1,5 @@
 rules_version = '2';
+// 所有資料都要先用邀請碼加入（members/{uid} 存在）才能讀寫
 service cloud.firestore {
   match /databases/{database}/documents {
     function docPath(c, id) { return /databases/$(database)/documents/$(c)/$(id); }
