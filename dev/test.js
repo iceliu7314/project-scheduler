@@ -18,4 +18,21 @@ A.equal(go({a:{parent:'b'},b:{parent:'a'}}).r.rows.length,2);
 g=go({m:{dur:0},a:{dur:1,preds:[p('m')]}});A.equal(g('a'),'01-04 01-04 1');
 const R=g.r;A.deepEqual(S.parsePreds('1ＦＳ＋2天、2ss',R.rows).preds,[p('m','FS',2),p('a','SS')]);A(S.parsePreds('9',R.rows).err);
 A.equal(S.parseDate('2027/2/30'),null);A.equal(S.parseDate('2027/2/3'),'2027-02-03');
+// 半天：上午做完，下一個從同一天下午開始；跨週末；固定從下午開始
+g=go({a:{dur:.5},b:{dur:1,preds:[p('a')]},c:{dur:.5,preds:[p('b')]},m:{dur:0,preds:[p('a')]},k:{dur:1,start:'2027-01-08',pm:true},f:{dur:1.5,preds:[p('k','FF')]}});
+A.equal(g('a'),'01-04 01-04 0.5');A.equal(g('b'),'01-04 01-05 1');A.equal(g('c'),'01-05 01-05 0.5');A.equal(g('m'),'01-04 01-04 0');A.equal(g('k'),'01-08 01-11 1');A.equal(g('f'),'01-08 01-11 1.5');
+const h=k=>g.r.by.get(k).sp+g.r.by.get(k).ep;A.equal(h('a'),'上午上午');A.equal(h('b'),'下午上午');A.equal(h('c'),'下午下午');A.equal(h('m'),'上午上午');A.equal(h('k'),'下午上午');A.equal(h('f'),'上午上午');
+A.deepEqual(S.parseWhen('2027/1/5 下午'),{s:'2027-01-05',pm:true});A.deepEqual(S.parseWhen('2027/1/5'),{s:'2027-01-05',pm:null});
+// 工作天／日曆天 × 遇假日延長；1/6（三）放假、1/9（六）補班
+const H={...F,gov:{on:true,y2027:['2027-01-06 測試假日','+2027-01-09']}};
+A.equal(go({a:{dur:5}},H)('a'),'01-04 01-09 5');A.equal(go({a:{dur:5}},{...H,ext:false})('a'),'01-04 01-08 5');
+A.equal(go({a:{dur:7}},{...H,skip:false})('a'),'01-04 01-11 7');A.equal(go({a:{dur:7}},{...H,skip:false,ext:false})('a'),'01-04 01-10 7');
+A.equal(go({a:{dur:5}},{...H,gov:{...H.gov,on:false}})('a'),'01-04 01-08 5');A.equal(go({a:{dur:5}},{...F,gov:null,ext:null,hol:null})('a'),'01-04 01-08 5');
+A.deepEqual(S.calendar(H).runs(S.toN('2027-01-04'),S.toN('2027-01-12'),S.calendar(H).off).map(q=>q.map(S.toS)),[['2027-01-06','2027-01-07'],['2027-01-10','2027-01-11']]);
+// 要徑：與逐一延後每個任務的結果比對
+const ends=r=>Math.max(...r.rows.filter(x=>!x.sum).map(x=>x.E));
+let seed=7;const rnd=n=>(seed=seed*48271%2147483647)%n;
+for(let z=0;z<300;z++){const o={},n=9;for(let i=0;i<n;i++){const l=[];for(let q=0;q<2;q++)if(i&&rnd(3))l.push(p('t'+rnd(i)));o['t'+i]={dur:1+rnd(8)/2,parent:i>5?'s':null,preds:[...new Map(l.map(x=>[x.id,x])).values()]}}
+o.s={dur:1,preds:rnd(2)?[p('t'+rnd(3))]:[]};const r=go(o,H).r,c=S.critical(r).on,e=ends(r);
+for(let i=0;i<n;i++){const k='t'+i,x=ends(go({...o,[k]:{...o[k],dur:o[k].dur+.5}},H).r)>e;A.equal(c.has(k),x,z+k)}}
 console.log('排程測試全部通過');

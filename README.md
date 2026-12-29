@@ -26,6 +26,10 @@
 
 `firebase-config.js` 的內容本來就是公開的；真正的防護在 `firestore.rules`。邀請碼只存在資料庫，請勿寫進程式碼。
 
+## 國定假日
+
+資料是行政院人事行政總處的「政府行政機關辦公日曆表」，經公開鏡像 [ruyut/TaiwanCalendar](https://github.com/ruyut/TaiwanCalendar)（jsDelivr）查詢，只送出年份。查到的假日存在各專案的 `gov` 欄位，之後鏡像停用也不影響已帶入的年份。
+
 ## 開發
 
 改完 `docs/` 後，提交前先執行 `npm run release` 換版本編號，開著網站的人才會收到更新。

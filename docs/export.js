@@ -1,6 +1,6 @@
 // PDF 匯出：每一頁先畫成 SVG（預覽看到的就是它），再以 200 dpi 無失真放進 PDF。
 const FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC","Noto Sans CJK TC",sans-serif';
-const C = { ink: '#14261a', mut: '#4c6554', head: '#e9f6ec', line: '#cfe3d4', bar: '#a8dcb6', fill: '#2a7a4b', deep: '#1f5a38', off: '#f1f7f2', now: '#c8431a', wire: '#3d5646' };
+const C = { ink: '#14261a', mut: '#4c6554', head: '#e9f6ec', line: '#cfe3d4', bar: '#a8dcb6', fill: '#2a7a4b', deep: '#1f5a38', off: '#f1f7f2', now: '#c8431a', wire: '#3d5646', crit: '#cf2e2e', critbg: '#f2b5ae', gap: '#8fa898' };
 const PAPER = { A4: [297, 210], A3: [420, 297] }; // mm，橫向
 const MM = 96 / 25.4, M = 34, TOP = 50, FOOT = 18;
 const esc = s => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -13,23 +13,23 @@ function cut(s, max, size, bold) {
 }
 const txt = (x, y, s, size, o = {}) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${size.toFixed(2)}" fill="${o.fill || C.ink}"${o.bold ? ' font-weight="700"' : ''}${o.anchor ? ` text-anchor="${o.anchor}"` : ''}${o.halo ? ' paint-order="stroke" stroke="#fff" stroke-width="3" stroke-linejoin="round"' : ''}>${esc(s)}</text>`;
 
-/* d：{ title, sub, rows, cols, text(r,c), work(n), today, wire, box }；o：{ mode:'grid'|'both'|'gantt', paper, portrait, keys } */
+/* d：{ title, sub, rows, cols, text(r,c), cal, when(r), crit, today, wire, box }；o：{ mode:'grid'|'both'|'gantt', paper, portrait, keys } */
 export function makePages(d, o) {
   let [mw, mh] = PAPER[o.paper]; if (o.portrait) [mw, mh] = [mh, mw];
-  const PW = mw * MM, PH = mh * MM, W = PW - 2 * M, cols = o.mode === 'gantt' ? [] : d.cols.filter(c => o.keys.has(c.k));
+  const PW = mw * MM, PH = mh * MM, W = PW - 2 * M, keys = o.mode === 'gantt' ? new Set(['n', 'name', 'dur']) : o.keys, cols = d.cols.filter(c => keys.has(c.k)), hot = o.crit && d.crit;
   // 欄寬依內容自動決定；太寬時整張表一起縮小
   const need = cols.map(c => Math.min(c.k === 'name' ? 340 : 220, 12 + Math.max(wide(c.n, 11, true), ...d.rows.map(r => wide(d.text(r, c), 11, r.sum) + (c.k === 'name' ? r.lv * 12 : 0)))));
-  const sum = need.reduce((a, b) => a + b, 0), room = o.mode === 'both' ? W * .58 : W, k = Math.max(.55, Math.min(1, room / (sum || 1)));
+  const sum = need.reduce((a, b) => a + b, 0), room = o.mode === 'grid' ? W : W * (o.mode === 'both' ? .58 : .36), k = Math.max(.55, Math.min(1, room / (sum || 1)));
   const fit = Math.min(1, room / (sum * k || 1)), w = need.map(x => x * k * fit);
   if (o.mode === 'grid' && cols.length) { const more = W - w.reduce((a, b) => a + b, 0), i = Math.max(0, cols.findIndex(c => c.k === 'name')); if (more > 0) w[i] += Math.min(more, 260); }
   const TW = w.reduce((a, b) => a + b, 0), fs = 11 * k, rh = 22 * Math.max(.75, k), hh = 34, gx = TW, gw = W - TW;
   const per = Math.max(1, Math.floor((PH - 2 * M - TOP - FOOT - hh) / rh)), n = Math.max(1, Math.ceil(d.rows.length / per)), out = [];
-  const gantt = o.mode !== 'grid';
+  const gantt = o.mode !== 'grid', tag = r => r.t.name + (o.time ? '　' + d.when(r) : '');
   let lo = Math.min(...d.rows.map(r => r.ds)), hi = Math.max(...d.rows.map(r => r.de)) + 1;
   if (!d.rows.length) { lo = d.today; hi = lo + 28; }
   const pad = Math.max(1, Math.ceil((hi - lo) * .03)); lo -= pad; hi += pad; if (hi - lo < 14) hi = lo + 14;
   // 右側留位置給最後的任務名稱
-  const tail = gantt ? Math.min(gw * .25, Math.max(0, ...d.rows.map(r => wide(r.t.name, fs)))) : 0, u = gantt ? (gw - tail) / (hi - lo) : 1; hi += Math.floor(tail / u);
+  const tail = gantt ? Math.min(gw * .25, Math.max(0, ...d.rows.map(r => wide(tag(r), fs)))) : 0, u = gantt ? (gw - tail) / (hi - lo) : 1; hi += Math.floor(tail / u);
   const X = x => gx + (x - lo) * u;
   let bg = '', top = '', shades = '';
   if (gantt) {
@@ -45,13 +45,14 @@ export function makePages(d, o) {
       const dw = (((q + 4) % 7) + 7) % 7, tick = u >= 13 ? 'd' : u * 7 >= 30 ? 'w' : 'm';
       const lab = tick === 'd' ? String(D) : tick === 'w' ? (dw === 1 ? `${mo}/${D}` : '') : (D === 1 && !byYear ? '' : D === 1 ? String(mo) : '');
       if (lab && x - lastX > wide(lab, 9) + 4) { top += txt(tick === 'd' ? x + u / 2 : x + 3, 29, lab, 9, { fill: C.mut, anchor: tick === 'd' ? 'middle' : '' }); lastX = x; }
-      if (u > 3 && !d.work(q)) shades += `<rect x="${x.toFixed(2)}" width="${u.toFixed(2)}" height="100%" fill="${C.off}"/>`;
+      if (u > 3 && d.cal.off(q)) shades += `<rect x="${x.toFixed(2)}" width="${u.toFixed(2)}" height="100%" fill="${C.off}"/>`;
       if (tick === 'm' ? D === 1 : dw === 1) bg += `<path d="M${x.toFixed(2)} 0V9999" stroke="${C.line}" stroke-width=".6"/>`;
     }
+    if (o.hol) for (const [a, b] of d.cal.runs(lo, hi, u > 5 ? d.cal.off : d.cal.name)) shades += `<path d="M${X(a).toFixed(2)} 0V9999M${X(b).toFixed(2)} 0V9999" stroke="${C.gap}" stroke-width=".6" stroke-dasharray="3 3"/>`;
     if (d.today >= lo && d.today < hi) bg += `<path d="M${X(d.today + .5).toFixed(2)} 0V9999" stroke="${C.now}" stroke-width="1.3"/>`;
   }
   const g = Math.max(.45, .62 * k), at = new Map(d.rows.map((r, i) => [r.id, i])), box = r => d.box(r, X, u, g), mid = i => i * rh + rh / 2;
-  const wires = !gantt ? '' : d.rows.flatMap((r, i) => (r.t.preds || []).filter(l => at.has(l.id)).map(l => `<path d="${d.wire(box(d.rows[at.get(l.id)]), box(r), l.type || 'FS', mid(at.get(l.id)), mid(i), rh, g)}" fill="none" stroke="${C.wire}" stroke-width=".9" marker-end="url(#a)"/>`)).join('');
+  const wires = !gantt ? '' : d.rows.flatMap((r, i) => (r.t.preds || []).filter(l => at.has(l.id)).map(l => [l, hot && hot.links.has(l.id + '>' + r.id)]).map(([l, c]) => `<path d="${d.wire(box(d.rows[at.get(l.id)]), box(r), l.type || 'FS', mid(at.get(l.id)), mid(i), rh, g)}" fill="none" stroke="${c ? C.crit : C.wire}" stroke-width="${c ? 1.4 : .9}" marker-end="url(#a${c ? 'c' : ''})"/>`)).join('');
   for (let p = 0; p < n; p++) {
     const part = d.rows.slice(p * per, (p + 1) * per), H = part.length * rh, y0 = p * per * rh;
     let s = txt(0, 17, cut(d.title, W * .7, 18, true), 18, { bold: true }) + txt(0, 35, cut(d.sub, W * .7, 11), 11, { fill: C.mut }) + txt(W, 17, d.date, 11, { fill: C.mut, anchor: 'end' });
@@ -67,12 +68,12 @@ export function makePages(d, o) {
         s += right ? txt(x + w[j] - 5, base, v, fs, { bold: r.sum, anchor: 'end' }) : txt(x + 5 + ind, base, v, fs, { bold: r.sum }); x += w[j];
       });
       if (gantt) {
-        const b = box(r), bw = b.b - b.a, my = y + rh / 2, h = rh * .5, name = r.t.name, lw = wide(name, fs);
+        const b = box(r), bw = b.b - b.a, my = y + rh / 2, h = rh * .5, red = hot && hot.on.has(r.id), name = tag(r), lw = wide(name, fs);
         s += r.sum ? `<path d="M${b.a} ${my - h * .4}H${b.b}V${my + h * .5}L${b.b - Math.min(4, bw / 2)} ${my}H${b.a + Math.min(4, bw / 2)}L${b.a} ${my + h * .5}Z" fill="${C.deep}"/>`
-          : r.ms ? `<path d="M${b.c} ${my - 8 * g}l${8 * g} ${8 * g}l${-8 * g} ${8 * g}l${-8 * g} ${-8 * g}Z" fill="${C.deep}"/>`
-          : `<rect x="${b.a}" y="${my - h / 2}" width="${bw}" height="${h}" rx="1.5" fill="${C.bar}"/><rect x="${b.a}" y="${my - h / 2}" width="${bw * r.pct / 100}" height="${h}" rx="1.5" fill="${C.fill}"/>`;
+          : r.ms ? `<path d="M${b.c} ${my - 8 * g}l${8 * g} ${8 * g}l${-8 * g} ${8 * g}l${-8 * g} ${-8 * g}Z" fill="${red ? C.crit : C.deep}"/>`
+          : `<rect x="${b.a}" y="${my - h / 2}" width="${bw}" height="${h}" rx="1.5" fill="${red ? C.critbg : C.bar}"/><rect x="${b.a}" y="${my - h / 2}" width="${bw * r.pct / 100}" height="${h}" rx="1.5" fill="${red ? C.crit : C.fill}"/>` + (o.hol ? d.cal.runs(r.x0, r.x1, q => !d.cal.work(q)).filter(([a, z]) => (z - a) * u > 4).map(([a, z]) => `<rect x="${X(a)}" y="${my - h / 2}" width="${(z - a) * u}" height="${h}" fill="${C.off}"/><path d="M${X(a)} ${my}H${X(z)}" stroke="${red ? C.crit : C.fill}" stroke-width="1.2" stroke-dasharray="2.5 2"/>`).join('') : '');
         const lx = b.b + 10;
-        if (o.mode === 'gantt' || !o.keys.has('name') || lx + lw < W) s += lx + lw < W ? txt(lx, base, name, fs, { halo: true }) : b.a - 10 - lw > gx ? txt(b.a - 10, base, name, fs, { halo: true, anchor: 'end' }) : txt(lx, base, cut(name, W - lx, fs), fs, { halo: true });
+        if (o.time || !keys.has('name') || lx + lw < W) s += lx + lw < W ? txt(lx, base, name, fs, { halo: true }) : b.a - 10 - lw > gx ? txt(b.a - 10, base, name, fs, { halo: true, anchor: 'end' }) : txt(lx, base, cut(name, W - lx, fs), fs, { halo: true });
       }
       s += `<path d="M0 ${y + rh}H${W}" stroke="${C.line}" stroke-width=".6"/>`;
     });
@@ -80,7 +81,7 @@ export function makePages(d, o) {
     s += '</g>'; x = 0;
     for (const c of w) { x += c; s += `<path d="M${x} 0V${hh + H}" stroke="${C.line}" stroke-width=".6"/>`; }
     s += `<rect width="${W}" height="${hh + H}" fill="none" stroke="${C.mut}" stroke-width=".7"/></g>` + txt(W, PH - 2 * M, `${p + 1} / ${n}`, 10, { fill: C.mut, anchor: 'end' });
-    out.push({ mw, mh, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}" font-family='${FONT}'><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${C.wire}"/></marker></defs><rect width="100%" height="100%" fill="#fff"/><g transform="translate(${M} ${M})">${s}</g></svg>` });
+    out.push({ mw, mh, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}" font-family='${FONT}'><defs>${[['a', C.wire], ['ac', C.crit]].map(([i, c]) => `<marker id="${i}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${c}"/></marker>`).join('')}</defs><rect width="100%" height="100%" fill="#fff"/><g transform="translate(${M} ${M})">${s}</g></svg>` });
   }
   return out;
 }

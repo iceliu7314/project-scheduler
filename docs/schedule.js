@@ -1,22 +1,32 @@
 // 排程計算：純函式，不碰畫面與資料庫。
-// 日期一律用「1970-01-01 起的天數」整數；S 是開始日，E 是完成日的隔天。
+// 日期一律用「1970-01-01 起的天數」，最小單位是半天：整數是當天上午開始，.5 是下午開始。
+// S 是開始時刻，E 是結束時刻（整天做完就是隔天 0 點）；ds、de 是畫面上的開始日與完成日。
 const Sched = (() => {
   const toN = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 864e5 : null; };
   const toS = n => new Date(n * 864e5).toISOString().slice(0, 10);
   const today = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
   const dow = n => (((n + 4) % 7) + 7) % 7;
 
+  // f.skip：週末不算工期（工作天）；f.ext：遇國定假日與休假日自動延長；f.hol：自訂休假日
+  // f.gov：{ on, y2027: ['2027-01-01 開國紀念日', '+2027-02-20'] }，「+」是補班日
   function calendar(f) {
-    const hol = new Set((f.hol || []).map(toN)), wk = f.skip !== false;
-    const work = n => !(wk && (dow(n) === 0 || dow(n) === 6)) && !hol.has(n);
-    const next = n => { while (!work(n)) n++; return n; };
+    const wk = f.skip !== false, ext = f.ext !== false, names = new Map(), extra = new Set();
+    if (f.gov?.on) for (const [k, l] of Object.entries(f.gov)) if (/^y\d{4}$/.test(k) && Array.isArray(l)) for (const d of l)
+      d[0] === '+' ? extra.add(toN(d.slice(1, 11))) : names.set(toN(d.slice(0, 10)), d.slice(11) || '國定假日');
+    for (const d of f.hol || []) if (!names.has(toN(d))) names.set(toN(d), '休假日');
+    const work = n => { n = Math.floor(n); return !(ext && names.has(n)) && (!wk || extra.has(n) || (dow(n) !== 0 && dow(n) !== 6)); };
+    const next = n => { while (!work(n)) n = Math.floor(n) + 1; return n; };
     const add = (b, k) => {
-      for (; k > 0; k--) b = next(b) + 1;
-      for (; k < 0; k++) { b--; while (!work(b)) b--; }
+      for (; k > 0; k -= .5) b = next(b) + .5;
+      for (; k < 0; k += .5) { b -= .5; while (!work(b)) b = Math.floor(b) - .5; }
       return b;
     };
-    const count = (a, b) => { let c = 0; for (; a < b; a++) if (work(a)) c++; return c; };
-    return { work, next, add, count };
+    const count = (a, b) => { let c = 0; for (; a < b; a += .5) if (work(a)) c += .5; return c; };
+    const runs = (a, b, off) => { // [a, b) 之間連續符合 off 的日期區段
+      const l = []; for (let n = Math.floor(a); n < b; n++) if (off(n)) { const q = l.at(-1); if (q && q[1] === n) q[1]++; else l.push([n, n + 1]); }
+      return l;
+    };
+    return { work, next, add, count, name: n => names.get(n), off: n => !work(n) || names.has(n), runs };
   }
 
   // T: Map(id → 任務)。傳回 rows（大綱順序）、by（id → 計算結果）、cyc（是否有循環）
@@ -48,34 +58,53 @@ const Sched = (() => {
       if (busy.has(id)) { cyc = true; return null; }
       busy.add(id);
       if (r.sum) {
-        let w = 0, wp = 0, S = Infinity, E = -Infinity, ds = Infinity, de = -Infinity;
+        let w = 0, wp = 0, S = Infinity, E = -Infinity, ds = Infinity, de = -Infinity, x0 = Infinity, x1 = -Infinity;
         for (const k of r.kids) {
           const c = calc(k); if (!c) continue;
           S = Math.min(S, c.S); E = Math.max(E, c.E); ds = Math.min(ds, c.ds); de = Math.max(de, c.de);
-          w += c.w; wp += c.wp;
+          x0 = Math.min(x0, c.x0); x1 = Math.max(x1, c.x1); w += c.w; wp += c.wp;
         }
-        if (S === Infinity) { S = ds = cal.next(p0); E = S; de = S; }
-        Object.assign(r, { S, E, ds, de, w, wp, dur: cal.count(S, E), pct: w ? Math.round(wp / w) : 0, eod: true });
+        if (S === Infinity) { S = ds = x0 = cal.next(p0); E = S; de = S; x1 = S + 1; }
+        Object.assign(r, { S, E, ds, de, x0, x1, w, wp, dur: cal.count(S, E), pct: w ? Math.round(wp / w) : 0, eod: true });
       } else {
         const t = r.t, d = Math.max(0, t.dur ?? 1);
-        let b = toN(t.start) ?? p0, eod = false;
+        let b = toN(t.start) ?? p0, eod = false; const L = [];
+        if (t.start && t.pm) b += .5;
         for (let a = r; a; a = by.get(a.par)) for (const l of a.t.preds || []) {
           if (!T.has(l.id)) continue;
           const P = calc(l.id); if (!P) continue;
           const ty = l.type || 'FS', fin = ty[0] === 'F';
           const base = cal.add(fin ? P.E : P.S, l.lag || 0);
           const cand = ty[1] === 'S' ? base : cal.add(base, -d);
+          L.push({ id: l.id, to: a.id, fin, cand });
           if (cand > b) { b = cand; eod = P.ms ? P.eod : fin; }
         }
-        if (d) { const S = cal.next(b), E = cal.add(S, d); Object.assign(r, { S, E, ds: S, de: E - 1, ms: false }); }
-        else { if (!eod) b = cal.next(b); Object.assign(r, { S: b, E: b, ds: eod ? b - 1 : b, de: eod ? b - 1 : b, ms: true, eod }); }
+        if (d) { const S = cal.next(b), E = cal.add(S, d); Object.assign(r, { S, E, ds: Math.floor(S), de: Math.ceil(E) - 1, x0: S, x1: E, ms: false }); }
+        else { if (!eod) b = cal.next(b); const n = eod ? Math.ceil(b) - 1 : Math.floor(b); Object.assign(r, { S: b, E: b, ds: n, de: n, x0: n, x1: n + 1, ms: true, eod }); }
+        r.drv = L.filter(l => l.cand === r.S || cal.next(l.cand) === cal.next(r.S)); // 真正決定開始時間的引線
         r.dur = d; r.pct = t.pct || 0; r.w = d; r.wp = d * r.pct;
       }
+      // 上午／下午：開始與完成各落在哪半天
+      if (r.ms) r.sp = r.ep = (r.S % 1 ? !r.eod : r.eod) ? '下午' : '上午';
+      else { r.sp = r.x0 % 1 ? '下午' : '上午'; r.ep = r.x1 % 1 ? '上午' : '下午'; }
       busy.delete(id); r.ok = true;
       return r;
     };
     for (const r of rows) calc(r.id);
     return { rows, by, cyc, cal };
+  }
+
+  // 要徑：從最晚完成的任務沿著「決定開始時間的引線」往回找；其中任一個延後，專案完成日就會延後
+  function critical({ rows, by }) {
+    const on = new Set(), links = new Set(), leaf = rows.filter(r => !r.sum && r.drv), last = Math.max(...leaf.map(r => r.E)), todo = leaf.filter(r => r.E === last).map(r => [r, true]);
+    while (todo.length) {
+      const [r, fin] = todo.pop(); if (!r?.ok) continue;
+      if (r.sum) { for (const k of r.kids) { const c = by.get(k); if (fin ? c.E === r.E : c.S === r.S) todo.push([c, fin]); } continue; }
+      if (on.has(r.id)) continue;
+      on.add(r.id);
+      for (const l of r.drv) { links.add(l.id + '>' + l.to); todo.push([by.get(l.id), l.fin]); }
+    }
+    return { on, links };
   }
 
   // 「3」「3FS+2」「4SS-1天, 6」⇄ 連結
@@ -87,11 +116,11 @@ const Sched = (() => {
     const out = [];
     for (const raw of s.normalize('NFKC').split(/[,;、]+/)) {
       const x = raw.replace(/\s+/g, ''); if (!x) continue;
-      const m = /^(\d+)(FS|SS|FF|SF)?(?:([+-]\d+)(?:d|天|日)?)?$/i.exec(x);
+      const m = /^(\d+)(FS|SS|FF|SF)?(?:([+-]\d+(?:\.\d+)?)(?:d|天|日)?)?$/i.exec(x);
       if (!m) return { err: `看不懂「${raw.trim()}」，格式如 3 或 3FS+2` };
       const r = rows[m[1] - 1];
       if (!r) return { err: `沒有編號 ${m[1]} 的任務` };
-      if (!out.some(l => l.id === r.id)) out.push({ id: r.id, type: (m[2] || 'FS').toUpperCase(), lag: Math.max(-999, Math.min(999, +(m[3] || 0))) });
+      if (!out.some(l => l.id === r.id)) out.push({ id: r.id, type: (m[2] || 'FS').toUpperCase(), lag: Math.max(-999, Math.min(999, Math.round((m[3] || 0) * 2) / 2)) });
     }
     return { preds: out };
   };
@@ -103,6 +132,8 @@ const Sched = (() => {
     const n = Date.UTC(y, m[2] - 1, +m[3]) / 864e5, d = new Date(n * 864e5);
     return d.getUTCMonth() === m[2] - 1 && d.getUTCDate() === +m[3] ? toS(n) : null;
   };
-  return { toN, toS, today, dow, calendar, run, fmtPreds, parsePreds, parseDate };
+  // 「2027/1/5 下午」→ { s: '2027-01-05', pm: true }；沒寫上午下午時 pm 是 null
+  const parseWhen = s => { const m = /\s*(上午|下午|am|pm)$/i.exec(s.normalize('NFKC').trim()); return { s: parseDate(m ? s.normalize('NFKC').trim().slice(0, m.index) : s), pm: m ? /下午|pm/i.test(m[1]) : null }; };
+  return { critical, parseWhen, toN, toS, today, dow, calendar, run, fmtPreds, parsePreds, parseDate };
 })();
 if (typeof module !== 'undefined') module.exports = Sched;
