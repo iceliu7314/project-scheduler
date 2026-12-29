@@ -1,5 +1,5 @@
-import { makePages, svgUrl, toPdf } from './export.js?v=20261229163657';
-import { Store } from './store.js?v=20261229163657';
+import { makePages, svgUrl, toPdf } from './export.js?v=20261229165025';
+import { Store } from './store.js?v=20261229165025';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -9,8 +9,9 @@ const RH = 36; let HH = 48;
 const WD = '日一二三四五六';
 const show = n => Sched.toS(n).replaceAll('-', '/');
 
-let db = null, me = null, role = null, who0 = { google: false, name: '', spaces: [] }, ws = null, // who0：登入身分與已加入的環境；ws：目前環境
-   ro = true, people = new Map();
+let db = null, me = null, role = null, who0 = { google: false, name: '', spaces: [] }, ws = null, at = null, // who0：登入身分與可用的環境；ws、at：目前畫面所在的環境
+  ro = true, people = new Map();
+const spaces = new Map(); // 環境 id → { sp, at, people, folders, projects, raw }，全部同時保持同步
 let folders = null, projects = null, F = null, pid = null, gid = null; // F：目前的專案；gid：目前的資料夾
 let srv = new Map(), T = new Map(), sch = Sched.run(T, {}), loaded = false, off = null;
 let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = false;
@@ -49,7 +50,7 @@ async function attempt(fn) {
   }
 }
 function send(path, fn) {
-  pend.set(path, (pend.get(path) || 0) + 1); status();
+  const w = ws.id; pend.set(path, (pend.get(path) || 0) + 1); status();
   const p = (chain.get(path) || Promise.resolve()).then(async () => {
     await slot();
     try { await attempt(fn); }
@@ -60,7 +61,7 @@ function send(path, fn) {
     finally { free(); }
   }).then(() => {
     const n = pend.get(path) - 1;
-    if (n) pend.set(path, n); else { pend.delete(path); chain.delete(path); path.split('/').length === 2 ? rebuild() : reconcile(); }
+    if (n) pend.set(path, n); else { pend.delete(path); chain.delete(path); path.split('/').length === 2 ? rebuild(w) : reconcile(); }
     status();
   });
   chain.set(path, p);
@@ -97,8 +98,8 @@ function rollup() {
   const top = sch.rows.filter(r => r.par === null), w = top.reduce((a, r) => a + r.w, 0);
   const sum = { n: sch.rows.length, ds: top.length ? Sched.toS(Math.min(...top.map(r => r.ds))) : null, de: top.length ? Sched.toS(Math.max(...top.map(r => r.de))) : null, w, wp: top.reduce((a, r) => a + r.wp, 0) };
   if (same(sum, F.sum)) return;
-  const id = pid; F = { ...F, sum }; projects.set(id, F);
-  send('projects/' + id, () => db.doc('projects/' + id).update({ sum }));
+  const id = pid, r = db.doc('projects/' + id); F = { ...F, sum }; projects.set(id, F);
+  send('projects/' + id, () => r.update({ sum }));
 }
 function commit(ops) {
   if (ro || !ops.length) return false;
@@ -891,86 +892,113 @@ $('sample').onclick = () => {
 
 /* ---------- 總覽與資料夾頁 ---------- */
 const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' && Object.keys({ ...a, ...b }).every(k => same(a[k], b[k])));
-const who = id => people.get(id)?.name || '已離開的成員';
+const who = (id, P = people) => P.get(id)?.name || '已離開的成員';
+const to = (k, id, w = ws.id) => `${k}-${id}${w === me ? '' : '~' + w}`; // 網址：別人的環境會加上 ~環境
 const canDel = d => !cut && (role === 'admin' || !!d.folder && d.by === me); // 管理者，或專案的擁有者：可編輯、可刪除
 let cut = false; // 同步中斷後一律唯讀
-const inFolder = id => [...projects].filter(([, p]) => p.folder === id);
+const inFolder = (id, P = projects) => [...P].filter(([, p]) => p.folder === id);
 const newest = L => L.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
 function totals(L) { // 多個專案合計：起訖與依工期加權的進度
   const S = L.map(([, p]) => p.sum).filter(s => s?.n), w = S.reduce((a, s) => a + s.w, 0);
   const ds = S.map(s => s.ds).filter(Boolean).sort()[0], de = S.map(s => s.de).filter(Boolean).sort().at(-1);
   return { n: S.reduce((a, s) => a + s.n, 0), range: ds ? `${ds.replaceAll('-', '/')} – ${de.replaceAll('-', '/')}` : '尚未排程', pct: w ? Math.round(S.reduce((a, s) => a + s.wp, 0) / w) : 0 };
 }
-function line(href, d, info, t, del) {
-  return `<div class="f"><a href="${esc(href)}"><div><b>${esc(d.name)}</b><span>${esc(info)}</span></div><span>${esc(t.range)}</span><span class="pb"><i style="--p:${t.pct}%"></i>${t.pct}%</span></a>${del && !d.folder ? `<button data-share="${esc(del)}" aria-label="分享 ${esc(d.name)}">分享</button>` : ''}${del ? `<button data-del="${esc(del)}" aria-label="刪除 ${esc(d.name)}">刪除</button>` : ''}</div>`;
+function line(href, d, info, t, del, quit) {
+  return `<div class="f"><a href="${esc(href)}"><div><b>${esc(d.name)}</b><span>${esc(info)}</span></div><span>${esc(t.range)}</span><span class="pb"><i style="--p:${t.pct}%"></i>${t.pct}%</span></a>${quit ? `<button data-quit="${esc(quit)}" aria-label="離開 ${esc(d.name)}">離開</button>` : ''}${del && !d.folder ? `<button data-share="${esc(del)}" aria-label="分享 ${esc(d.name)}">分享</button>` : ''}${del ? `<button data-del="${esc(del)}" aria-label="刪除 ${esc(d.name)}">刪除</button>` : ''}</div>`;
 }
 function home() {
-  if (!folders || !projects) { $('flist').innerHTML = '<p class="mut">正在載入…</p>'; return; }
+  const wait = '<p class="mut">正在載入…</p>', over = !gid, own = spaces.get(me);
+  $('mine').hidden = !over || !own; $('shared').hidden = !over; $('flist').hidden = over && !own;
   if (gid) {
+    if (!projects) { $('flist').innerHTML = wait; return; }
     const L = newest(inFolder(gid));
-    $('flist').innerHTML = L.map(([id, p]) => line('#p-' + id, p, `${p.sum?.n || 0} 個任務，${who(p.by)}建立`, totals([[id, p]]), canDel(p) && id)).join('') || '<p class="mut">這個資料夾還沒有專案。輸入名稱建立第一個。</p>';
-  } else {
-    $('flist').innerHTML = newest([...folders]).map(([id, f]) => { const L = inFolder(id); return line('#f-' + id, f, `${L.length} 個專案，${who(f.by)}建立`, totals(L), canDel(f) && id); }).join('') || `<p class="mut">${role === 'admin' ? '還沒有資料夾。先建立資料夾，再進去建立專案。' : '對方已刪除分享給你的資料夾。'}</p>`;
+    $('flist').innerHTML = L.map(([id, p]) => line('#' + to('p', id), p, `${p.sum?.n || 0} 個任務，${who(p.by)}建立`, totals([[id, p]]), canDel(p) && id)).join('') || '<p class="mut">這個資料夾還沒有專案。輸入名稱建立第一個。</p>';
+    return;
   }
+  if (own) $('flist').innerHTML = !own.folders || !own.projects ? wait : newest([...own.folders]).map(([id, f]) => { const L = inFolder(id, own.projects); return line('#' + to('f', id, me), f, `${L.length} 個專案`, totals(L), !cut && id); }).join('') || '<p class="mut">還沒有資料夾。先建立資料夾，再進去建立專案。</p>';
+  const others = [...spaces.values()].filter(s => s !== own);
+  $('slist').innerHTML = others.some(s => !s.folders || !s.projects) ? wait : newest(others.flatMap(s => [...s.folders].map(([id, f]) => [id, f, s]))).map(([id, f, s]) => {
+    const L = inFolder(id, s.projects); return line('#' + to('f', id, s.sp.id), f, `${L.length} 個專案，${who(s.sp.id, s.people) === '已離開的成員' ? s.sp.name : who(s.sp.id, s.people)}分享`, totals(L), null, `${s.sp.id}/${id}`);
+  }).join('') || '<p class="mut">還沒有人分享資料夾給你。拿到邀請碼後，按「輸入邀請碼」加入。</p>';
 }
 $('nf').onsubmit = async e => {
   e.preventDefault();
   const name = $('nfname').value.trim(), id = uid(), n = fails, g = gid;
   if (ro) return; if (!name) return $('nfname').focus();
-  const d = { name, by: me, at: Date.now() }, path = (g ? 'projects/' : 'folders/') + id;
+  const d = { name, by: me, at: Date.now() }, path = (g ? 'projects/' : 'folders/') + id, r = db.doc(path), M = g ? projects : folders;
   if (g) Object.assign(d, { folder: g, start: Sched.toS(Sched.today()), skip: true, ext: true, hol: [], gov: { on: true }, cols: {}, sum: null });
-  await send(path, () => db.doc(path).set(d));
+  await send(path, () => r.set(d));
   if (fails > n) return;
-  $('nfname').value = ''; (g ? projects : folders).set(id, d); location.hash = (g ? 'p-' : 'f-') + id;
+  $('nfname').value = ''; M.set(id, d); location.hash = to(g ? 'p' : 'f', id);
+};
+$('slist').onclick = e => {
+  const q = e.target.dataset.quit; if (!q) return;
+  const [w, f] = q.split('/'), s = spaces.get(w), n = s.folders.size, all = s.sp.role === 'admin';
+  dialog(`<h2>離開「${esc(s.folders.get(f).name)}」？</h2><p>${all && n > 1 ? `你是${esc(s.sp.name)}的管理者，離開後，對方的 ${n} 個資料夾都會從你的清單消失。` : '這個資料夾會從你的清單消失。'}對方的資料不會被刪除。之後要再進來，需要對方當天的邀請碼。</p>` + acts('離開'), () => {
+    if (pend.size) { toast('還有修改正在儲存，請稍後再試。'); return false; }
+    Store.quit(s.sp, f).then(() => location.reload(), () => toast('沒有完成，請再試一次。'));
+  });
 };
 $('flist').onclick = e => {
   if (e.target.dataset.share) return share(e.target.dataset.share);
   const id = e.target.dataset.del; if (!id) return;
   if (!gid) {
     if (inFolder(id).length) return toast('資料夾裡還有專案，請先進去刪除專案。');
-    return dialog(`<h2>刪除資料夾「${esc(folders.get(id).name)}」？</h2><p>刪除後無法復原，已加入的成員也會失去使用權。</p>` + acts('刪除'), () => { send('folders/' + id, () => Store.dropFolder(id)); });
+    return dialog(`<h2>刪除資料夾「${esc(folders.get(id).name)}」？</h2><p>刪除後無法復原，已加入的成員也會失去使用權。</p>` + acts('刪除'), () => { const A = at; send('folders/' + id, () => A.dropFolder(id)); });
   }
   dialog(`<h2>刪除專案「${esc(projects.get(id).name)}」？</h2><p>裡面的任務會一起永久刪除，所有成員都看不到，而且無法復原。</p>` + acts('永久刪除'), () => { wipe(id); });
 };
 async function wipe(id) {
   try {
-    const c = db.collection(`projects/${id}/tasks`);
-    for (;;) { const s = await attempt(() => c.limit(300).get()); if (!s.docs.length) break; const n = fails; await Promise.all(s.docs.map(d => send(`projects/${id}/tasks/${d.id}`, () => db.doc(`projects/${id}/tasks/${d.id}`).delete()))); if (fails > n) return; }
-    await send('projects/' + id, () => db.doc('projects/' + id).delete());
+    const D = db, c = D.collection(`projects/${id}/tasks`);
+    for (;;) { const s = await attempt(() => c.limit(300).get()); if (!s.docs.length) break; const n = fails; await Promise.all(s.docs.map(d => send(`projects/${id}/tasks/${d.id}`, () => D.doc(`projects/${id}/tasks/${d.id}`).delete()))); if (fails > n) return; }
+    await send('projects/' + id, () => D.doc('projects/' + id).delete());
   } catch { toast('刪除沒有完成，請再試一次。'); }
 }
 $('rename').onclick = async () => {
-  const old = pid ? F.name : folders.get(gid).name, p = pid, path = pid ? null : 'folders/' + gid;
-  let can = []; if (p && role === 'admin') { try { can = (await Promise.all([Store.admins(), Store.members(F.folder)])).flat(); } catch { return toast('讀取成員資料失敗，請再試一次。'); } if (p !== pid) return; }
+  const old = pid ? F.name : folders.get(gid).name, p = pid, path = pid ? null : 'folders/' + gid, D = db;
+  let can = []; if (p && role === 'admin') { try { can = (await Promise.all([at.admins(), at.members(F.folder)])).flat(); } catch { return toast('讀取成員資料失敗，請再試一次。'); } if (p !== pid) return; }
   dialog(`<h2>${pid ? '專案' : '資料夾'}名稱</h2><label>名稱<input id="fn" required maxlength="80" value="${esc(old)}"></label>` + (p && role === 'admin' ? `<label>專案擁有者（除了管理者，只有他能編輯）<select id="fo">${[...new Set([F.by, ...can])].map(id => `<option value="${esc(id)}"${id === F.by ? ' selected' : ''}>${esc(who(id))}</option>`).join('')}</select></label>` : '') + acts('儲存'), () => {
-    const by = $('fo')?.value; if (by && p === pid && by !== F.by) send('projects/' + p, () => db.doc('projects/' + p).update({ by }));
+    const by = $('fo')?.value; if (by && p === pid && by !== F.by) send('projects/' + p, () => D.doc('projects/' + p).update({ by }));
     const name = $('fn').value.trim(); if (!name) return false; if (name === old) return;
-    if (p) { if (p === pid) commit([{ op: 'up', id: '@', d: { name } }]); } else send(path, () => db.doc(path).update({ name }));
+    if (p) { if (p === pid) commit([{ op: 'up', id: '@', d: { name } }]); } else send(path, () => D.doc(path).update({ name }));
   });
   $('fn').select();
 };
-$('back').onclick = () => { location.hash = pid ? 'f-' + F.folder : 'home'; };
+$('back').onclick = () => { location.hash = pid ? to('f', F.folder) : 'home'; };
 
 let timer;
 const slow = () => { clearTimeout(timer); timer = setTimeout(() => note('還連不上資料，畫面可能不是最新的；連線恢復後會自動更新。'), 10000); };
 const fresh = s => { if (!s.metadata.fromCache) { clearTimeout(timer); note(''); } };
 const dead = () => { clearTimeout(timer); note('同步已中斷，或你的使用權已被移除。請重新整理頁面。'); cut = true; route(); status('未同步'); };
 
+// 把畫面指到某個環境的資料
+function use(id) { const s = spaces.get(id); ws = s.sp; at = s.at; db = at.db; role = ws.role; people = s.people; folders = s.folders; projects = s.projects; }
 function route() {
-  if (!role || !folders || !projects) return;
-  const m = /^#([fp])-([a-z0-9]+)$/.exec(location.hash), id = m?.[1] === 'p' ? m[2] : null;
-  if (id !== pid) {
+  if (!spaces.size) return;
+  const m = /^#([fp])-([a-z0-9]+)(?:~([A-Za-z0-9]+))?$/.exec(location.hash), id = m?.[1] === 'p' ? m[2] : null, base = spaces.has(me) ? me : [...spaces.keys()][0];
+  if (m?.[3] && !spaces.has(m[3])) { location.hash = 'home'; return toast('這個資料夾沒有分享給你，或使用權已被移除。'); }
+  const w = m?.[3] || base;
+  if (id !== pid || w !== ws?.id) {
     if (E) endEdit(true);
     if (rolling) rollup();
     off?.(); off = null; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null; flt.clear(); stay.clear(); hideF(); hide();
-    pid = id; closed = new Set(store.get('c:' + id, []));
+    use(w); pid = id; closed = new Set(store.get('c:' + id, []));
   }
+  if (!m) { // 總覽不必等所有資料到齊
+    gid = null; ro = cut; document.body.classList.toggle('ro', ro);
+    $('home').hidden = false; $('proj').hidden = true; for (const k of ['back', 'rename', 'share', 'own']) $(k).hidden = true;
+    $('nf').hidden = cut || !spaces.has(me); $('title').textContent = '專案總覽'; $('nflabel').textContent = '建立資料夾'; $('nfname').placeholder = '例如：行銷部';
+    document.body.classList.add('over'); status(cut ? '未同步' : ''); return home();
+  }
+  document.body.classList.remove('over');
+  if (!folders || !projects) return;
   if (pid && !projects.has(pid)) { off?.(); off = null; pid = null; location.hash = 'home'; return toast('這個專案不存在或已被刪除。'); }
   const g = m?.[1] === 'f' ? m[2] : null;
   if (g && !folders.has(g)) { gid = null; location.hash = 'home'; return toast('這個資料夾不存在或已被刪除。'); }
   if (g !== gid) $('nfname').value = '';
   gid = g;
-  $('env').hidden = !!gid; $('home').hidden = !!pid; $('proj').hidden = !pid; $('back').hidden = !pid && !gid; $('nf').hidden = cut || (!gid && role !== 'admin'); $('share').hidden = cut || !gid || role !== 'admin';
+  $('home').hidden = !!pid; $('proj').hidden = !pid; $('back').hidden = !pid && !gid; $('nf').hidden = cut; $('share').hidden = cut || !gid || role !== 'admin';
   const doc = pid ? projects.get(pid) : gid ? folders.get(gid) : null;
   ro = cut || !!(pid && !canDel(doc)); document.body.classList.toggle('ro', ro);
   if (ro && E) stopEdit();
@@ -979,8 +1007,7 @@ function route() {
   status(cut ? '未同步' : '');
   $('back').textContent = pid ? '← ' + (folders.get(projects.get(pid).folder)?.name || '總覽') : '← 總覽';
   if (!pid) {
-    $('title').textContent = gid ? folders.get(gid).name : ws.id === me ? '我的專案總覽' : role === 'admin' ? `${ws.name}的專案總覽` : `${ws.name}分享的資料夾`;
-    $('nflabel').textContent = gid ? '建立專案' : '建立資料夾'; $('nfname').placeholder = gid ? '例如：新產品上市' : '例如：行銷部';
+    $('title').textContent = folders.get(gid).name; $('nflabel').textContent = '建立專案'; $('nfname').placeholder = '例如：新產品上市';
     return home();
   }
   if (!pend.has('projects/' + pid)) F = projects.get(pid);
@@ -1001,36 +1028,41 @@ addEventListener('beforeunload', e => { if (rolling) rollup(); if (pend.size) e.
 
 /* ---------- 登入、環境、邀請碼與成員 ---------- */
 // 資料庫最新內容；尚未存完的項目先顯示本機版本，存完再以資料庫為準
-const raw = { folders: null, projects: null };
-function rebuild() {
-  const keep = (k, old) => raw[k] && new Map([...raw[k]].map(([id, d]) => [id, pend.has(k + '/' + id) && old?.get(id) || d]));
-  folders = keep('folders', folders); projects = keep('projects', projects);
-  route();
+function rebuild(w) {
+  const s = spaces.get(w); if (!s) return;
+  const keep = (k, old) => s.raw[k] && new Map([...s.raw[k]].map(([id, d]) => [id, w === ws.id && pend.has(k + '/' + id) && old?.get(id) || d]));
+  s.folders = keep('folders', s.folders); s.projects = keep('projects', s.projects);
+  if (w === ws.id) { folders = s.folders; projects = s.projects; route(); } else if (!pid && !gid) home();
 }
-function got(k, s) {
-  if (s.metadata.fromCache && !raw[k]) return; // 等伺服器確認過才判定有沒有資料
-  raw[k] = new Map(s.docs.map(d => [d.id, d.data()])); fresh(s); rebuild();
+function got(w, k, s) {
+  const o = spaces.get(w); if (!o || s.metadata.fromCache && !o.raw[k]) return; // 等伺服器確認過才判定有沒有資料
+  o.raw[k] = new Map(s.docs.map(d => [d.id, d.data()])); fresh(s); rebuild(w);
+}
+function named(w, s) {
+  const o = spaces.get(w); if (!o) return;
+  o.people = new Map(s.docs.map(d => [d.id, d.data()])); if (w === ws.id) people = o.people;
+  $('acct').textContent = myName() || '我的帳號'; if (w === ws.id) route(); else if (!pid && !gid) home();
+}
+const myName = () => [spaces.get(me), ...spaces.values()].map(s => s?.people.get(me)?.name).find(Boolean);
+// 別人的環境中斷（多半是使用權被移除）時，只收掉那一部分，自己的專案照常使用
+function lost(w) {
+  if (!spaces.has(w)) return; // 同一個環境的幾個同步會各自回報一次
+  if (w === me || spaces.size === 1) return dead();
+  const here = w === ws.id; if (here) { if (E) stopEdit(); clearTimeout(rolling); rolling = 0; }
+  spaces.delete(w); note('有分享給你的資料夾已中斷同步，可能是使用權被移除。重新整理頁面可更新清單。');
+  if (here && location.hash !== '#home') location.hash = 'home'; else route();
 }
 function enter(s) {
-  who0 = s; me = s.uid;
-  let k = null; try { k = sessionStorage.getItem('ps:ws'); } catch {}
-  ws = s.spaces.find(x => x.id === k) || s.spaces.find(x => x.id === store.get('ws')) || s.spaces[0];
-  try { sessionStorage.setItem('ps:ws', ws.id); } catch {}
-  store.set('ws', ws.id); Store.open(ws.id); role = ws.role; ro = false;
-  document.body.classList.remove('ro'); $('gate').hidden = true; $('top').hidden = false; $('home').hidden = false;
-  $('envs').innerHTML = s.spaces.map(x => `<option value="${esc(x.id)}"${x === ws ? ' selected' : ''}>${esc(x.id === me ? '我的環境' : x.name + (x.role === 'admin' ? '的環境' : '分享的資料夾'))}</option>`).join('');
-  $('nf').hidden = role !== 'admin'; $('link').hidden = s.google;
-  home(); status(); slow();
-  Store.watch(ws, {
-    people: s => { people = new Map(s.docs.map(d => [d.id, d.data()])); $('acct').textContent = people.get(me)?.name || '我的帳號'; if (!pid) home(); else route(); },
-    folders: s => got('folders', s), projects: s => got('projects', s)
-  }, dead);
+  who0 = s; me = s.uid; spaces.clear(); ws = null; pid = gid = null;
+  for (const sp of s.spaces) spaces.set(sp.id, { sp, at: Store.at(sp.id), people: new Map(), folders: null, projects: null, raw: { folders: null, projects: null } });
+  $('gate').hidden = true; $('top').hidden = false; $('noown').hidden = s.google; $('nowhy').textContent = spaces.has(me) ? '你的專案目前只記在這台裝置。' : '想建立自己的專案，或換裝置也能登入？';
+  route(); slow();
+  for (const [w, o] of spaces) o.at.watch(o.sp, { people: s => named(w, s), folders: s => got(w, 'folders', s), projects: s => got(w, 'projects', s) }, () => lost(w));
 }
-// 換環境時整頁重新載入，確保前一個環境的資料與同步都不會殘留
-function goTo(id, folder) {
-  if (pend.size) { toast('還有修改正在儲存，請稍後再切換。'); $('envs').value = ws.id; return false; }
-  try { sessionStorage.setItem('ps:ws', id); } catch {}
-  store.set('ws', id); history.replaceState(null, '', location.pathname + location.search + (folder ? '#f-' + folder : '')); location.reload();
+// 加入新的資料夾後重新載入，讓它一起開始同步
+function goTo(w, folder) {
+  if (pend.size) return toast('已加入。還有修改正在儲存，稍後重新整理就會看到。');
+  history.replaceState(null, '', location.pathname + location.search + '#' + to('f', folder, w)); location.reload();
 }
 const why = x => ({ bad_code: '邀請碼不正確，或已經過期。邀請碼每天更換，請向對方要今天的。',
   google_used: '這個 Google 帳號已經在別處使用過。請先登出，改用 Google 登入，再輸入邀請碼加入。',
@@ -1048,30 +1080,29 @@ $('ggl').onclick = async () => {
 $('gf').onsubmit = async e => {
   e.preventDefault(); const name = $('gname').value.trim(), code = cleanCode($('gcode').value); if (!name || !code) return;
   const b = $('gf').querySelector('.pri'); b.disabled = true; $('gmsg').textContent = '正在確認邀請碼…';
-  try { const { ws: id, folder } = await Store.join(code, name); store.set('ws', id); try { sessionStorage.setItem('ps:ws', id); } catch {} history.replaceState(null, '', '#f-' + folder); enter(await Store.init()); }
+  try { const r = await Store.join(code, name), s = await Store.init(); me = s.uid; history.replaceState(null, '', '#' + to('f', r.folder, r.ws)); enter(s); }
   catch (x) { console.error(x); $('gmsg').textContent = why(x); $('gcode').select(); }
   b.disabled = false;
 };
-$('envs').onchange = e => goTo(e.target.value);
 $('joinb').onclick = () => {
   dialog(`<h2>加入別人的資料夾</h2><p>輸入對方今天的邀請碼。加入後可以查看那個資料夾裡的專案，也能在裡面開立自己的專案。</p>
     <label>邀請碼<input id="jc" required maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false"></label><p id="je" class="bad" role="alert"></p>` + acts('加入'), () => {
     const b = $('dlg').querySelector('.pri'); b.disabled = true; $('je').textContent = '';
-    Store.join(cleanCode($('jc').value), people.get(me)?.name || who0.name || '成員').then(r => { $('dlg').close(); if (r.ws === ws.id && folders?.has(r.folder)) { location.hash = 'f-' + r.folder; toast('你已經加入這個資料夾。'); } else goTo(r.ws, r.folder); }, x => { b.disabled = false; if ($('je')) $('je').textContent = why(x); });
+    Store.join(cleanCode($('jc').value), myName() || who0.name || '成員').then(r => { $('dlg').close(); if (spaces.get(r.ws)?.folders?.has(r.folder)) { location.hash = to('f', r.folder, r.ws); toast('你已經加入這個資料夾。'); } else goTo(r.ws, r.folder); }, x => { b.disabled = false; if ($('je')) $('je').textContent = why(x); });
     return false;
   });
 };
 async function share(f) {
-  const name = folders.get(f).name; let code, mem;
-  try { [code, mem] = await attempt(() => Promise.all([Store.code(f), Store.members(f)])); } catch (x) { console.error(x); return toast(x?.code === 'permission-denied' ? '無法產生邀請碼，請確認這台裝置的日期與時間正確。' : '無法讀取邀請碼，請再試一次。'); }
+  const name = folders.get(f).name, A = at; let code, mem;
+  try { [code, mem] = await attempt(() => Promise.all([A.code(f), A.members(f)])); } catch (x) { console.error(x); return toast(x?.code === 'permission-denied' ? '無法產生邀請碼，請確認這台裝置的日期與時間正確。' : '無法讀取邀請碼，請再試一次。'); }
   dialog(`<h2>分享資料夾「${esc(name)}」</h2><p>今天的邀請碼：</p><output id="sc">${esc(code)}</output>
     <p>對方只看得到這個資料夾裡的專案，看不到你的其他資料夾。邀請碼今晚 12 點（台灣時間）失效，已加入的人不受影響。</p>
     <h3>已加入的成員</h3>${mem.map(m => `<div class="mem"><span>${esc(who(m))}</span><button type="button" data-kick="${esc(m)}">移除</button></div>`).join('') || '<p class="mut">還沒有人加入。</p>'}
     <div class="act"><button type="button" id="sn">換一組</button><span class="gap"></span><button value="x">關閉</button><button type="button" class="pri" id="sy">複製網址與邀請碼</button></div>`, () => {});
-  const renew = async () => { code = await Store.code(f, true); if ($('sc')) $('sc').textContent = code; };
+  const renew = async () => { code = await A.code(f, true); if ($('sc')) $('sc').textContent = code; };
   $('sn').onclick = async () => { $('sn').disabled = true; try { await renew(); toast('已換新的邀請碼，舊的立即失效。'); } catch { toast('沒有更換，請再試一次。'); } if ($('sn')) $('sn').disabled = false; };
   $('sy').onclick = async () => { try { await navigator.clipboard.writeText(`專案管理總覽：${location.origin + location.pathname}\n資料夾「${name}」今天的邀請碼：${code}`); toast('已複製，可以貼給對方。'); } catch { toast('瀏覽器不允許複製，請手動選取邀請碼。'); } };
-  confirmKick(async id => { await Store.kick(f, id); try { await renew(); toast('已移除，今天的邀請碼也已更換。'); } catch { toast('已移除，但邀請碼沒有更換，請按「換一組」。'); } });
+  confirmKick(async id => { await A.kick(f, id); try { await renew(); toast('已移除，今天的邀請碼也已更換。'); } catch { toast('已移除，但邀請碼沒有更換，請按「換一組」。'); } });
 }
 // 按兩次才會移除
 const confirmKick = fn => $('dlg').querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
@@ -1087,28 +1118,28 @@ const linkGoogle = async () => {
 };
 $('link').onclick = linkGoogle;
 $('acct').onclick = async () => {
-  let mem = []; const guest = !who0.google, boss = guest && who0.spaces.some(s => s.id === me);
-  if (role === 'admin') try { mem = await Store.admins(); } catch { return toast('讀取成員資料失敗，請再試一次。'); }
+  let mem = []; const guest = !who0.google, own = spaces.get(me), boss = guest && !!own;
+  if (own) try { mem = await own.at.admins(); } catch { return toast('讀取成員資料失敗，請再試一次。'); }
   dialog(`<h2>我的帳號</h2><p class="mut">${guest ? '目前用邀請碼進入，身分只記在這台裝置。按總覽頁的「連結 Google 帳號」，換裝置也能登入。' : '已用 Google 帳號登入。'}</p>
-    <label>名字<input id="an" required maxlength="40" value="${esc(people.get(me)?.name || '')}"></label>` +
-    (mem.length > 1 ? `<h3>${ws.id === me ? '我的環境' : esc(ws.name) + '的環境'}的管理者</h3><p class="mut">管理者看得到整個環境，也能編輯所有專案。</p>` +
-      mem.map(m => `<div class="mem"><span>${esc(who(m))}${m === ws.id ? '（擁有者）' : ''}</span>${m === me ? '你' : m === ws.id ? '' : `<button type="button" data-kick="${esc(m)}">移除</button>`}</div>`).join('') : '') +
-    acts('儲存', '<button value="out" formnovalidate>登出</button>' + (ws.id === me ? '' : `<button value="quit" formnovalidate>${role === 'admin' ? '離開這個環境' : '離開這些資料夾'}</button>`)), k => {
-    if (k === 'out' || k === 'quit') {
+    <label>名字<input id="an" required maxlength="40" value="${esc(myName() || '')}"></label>` +
+    (mem.length > 1 ? `<h3>我的專案的管理者</h3><p class="mut">管理者看得到你所有的資料夾，也能編輯所有專案。</p>` +
+      mem.map(m => `<div class="mem"><span>${esc(who(m, own.people))}</span>${m === me ? '你' : `<button type="button" data-kick="${esc(m)}">移除</button>`}</div>`).join('') : '') +
+    acts('儲存', '<button value="out" formnovalidate>登出</button>'), k => {
+    if (k === 'out') {
       if (pend.size) { toast('還有修改正在儲存，請稍後再試。'); return false; }
-      if (k === 'out' && boss) { toast('請先按總覽頁的「連結 Google 帳號」再登出，否則會無法再進入你的環境。'); return false; }
-      const b = $('dlg').querySelector(`[value=${k}]`);
-      if (!b.dataset.sure && (k === 'quit' || guest)) { b.dataset.sure = 1; b.textContent = k === 'quit' ? '確定離開' : '確定登出'; toast('之後要再進來，需要對方當天的邀請碼' + (guest ? '，而且會被視為新成員。' : '。')); return false; }
+      if (boss) { toast('請先按總覽頁的「連結 Google 帳號」再登出，否則會無法再進入你的專案。'); return false; }
+      const b = $('dlg').querySelector('[value=out]');
+      if (guest && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = '確定登出'; toast('之後要再進來，需要對方當天的邀請碼，而且會被視為新成員。'); return false; }
       (async () => {
-        if (k === 'quit') await Store.quit(ws); else { if (guest) for (const s of who0.spaces) await Store.quit(s); await Store.leave(); }
-        history.replaceState(null, '', location.pathname + location.search); location.reload();
+        if (guest) for (const s of who0.spaces) await Store.quit(s);
+        await Store.leave(); history.replaceState(null, '', location.pathname + location.search); location.reload();
       })().catch(() => toast('沒有完成，請再試一次。'));
       return;
     }
     const name = $('an').value.trim(); if (!name) return false;
-    if (name !== people.get(me)?.name) send('people/' + me, () => Store.rename(name, who0.spaces));
+    if (name !== myName()) send('people/' + me, () => Store.rename(name, who0.spaces));
   });
-  confirmKick(async id => { await Store.dropAdmin(id); toast('已移除。'); });
+  confirmKick(async id => { await own.at.dropAdmin(id); toast('已移除。'); });
 };
 /* ---------- 新版本檢查 ---------- */
 const VER = document.querySelector('meta[name=version]').content;
@@ -1129,7 +1160,7 @@ check(true);
 async function start() {
   $('gs').style.width = store.get('sash', '52%');
   try {
-    const s = await Store.init(); db = Store.db;
+    const s = await Store.init();
     if (s.spaces.length) return enter(s);
     $('gmsg').textContent = '選擇一種方式進入。'; $('gfields').hidden = false;
   } catch (e) { console.error(e); $('gmsg').textContent = e.code === 'no_config' ? '這個網站還沒有設定 Firebase，請看 README 的設定步驟。' : '連不上資料庫，請檢查網路後重新整理。'; }

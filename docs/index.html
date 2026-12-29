@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <title>專案管理總覽</title>
 <meta name="description" content="多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
-<meta name="version" content="20261229163657">
+<meta name="version" content="20261229165025">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
-<link rel="stylesheet" href="style.css?v=20261229163657">
+<link rel="stylesheet" href="style.css?v=20261229165025">
 </head>
 <body>
 <header id="top" hidden>
@@ -39,15 +39,17 @@
 </main>
 
 <main id="home" hidden>
-  <div id="env">
-    <label>環境<select id="envs"></select></label>
-    <button type="button" id="joinb">輸入邀請碼加入</button><button type="button" id="link" hidden>連結 Google 帳號</button>
-  </div>
+  <p id="noown" hidden><span id="nowhy"></span><button type="button" id="link">連結 Google 帳號</button></p>
+  <h2 id="mine">我的專案</h2>
   <form id="nf">
     <label for="nfname" id="nflabel">建立資料夾</label>
     <div><input id="nfname" maxlength="80" autocomplete="off"><button class="pri">建立</button></div>
   </form>
   <div id="flist"></div>
+  <section id="shared">
+    <div><h2>與我共享</h2><button type="button" id="joinb">輸入邀請碼</button></div>
+    <div id="slist"></div>
+  </section>
 </main>
 
 <main id="proj" hidden>
@@ -84,7 +86,7 @@
 <div id="menu" role="menu" hidden></div>
 <div id="fx" role="dialog" hidden></div>
 <div id="toast" role="status"></div>
-<script src="schedule.js?v=20261229163657"></script>
-<script type="module" src="app.js?v=20261229163657"></script>
+<script src="schedule.js?v=20261229165025"></script>
+<script type="module" src="app.js?v=20261229165025"></script>
 </body>
 </html>
