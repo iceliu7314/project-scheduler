@@ -26,4 +26,5 @@
 ## 開發
 
 - `npm test`：排程計算測試
+- `node dev/live-test.mjs <成員碼> <管理者碼>`：對真的 Firebase 測試安全規則與同步，結束會清掉測試資料（規則剛部署的幾分鐘內可能時過時不過）
 - `npm run dev`：開 http://localhost:4173 ，用瀏覽器內的模擬資料庫（邀請碼 `member-code`、`admin-code`）；`/two` 可並排測同步

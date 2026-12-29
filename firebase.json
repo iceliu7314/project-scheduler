@@ -1,4 +1,4 @@
 {
-  "firestore": { "rules": "firestore.rules" },
+  "firestore": { "database": "(default)", "location": "asia-east1", "rules": "firestore.rules" },
   "auth": { "providers": { "anonymous": true } }
 }
