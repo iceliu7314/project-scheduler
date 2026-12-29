@@ -49,7 +49,7 @@ export function makePages(d, o) {
       if (tick === 'm' ? D === 1 : dw === 1) bg += `<path d="M${x.toFixed(2)} 0V9999" stroke="${C.line}" stroke-width=".6"/>`;
     }
     if (o.hol) for (const [a, b] of d.cal.runs(lo, hi, u > 5 ? d.cal.off : d.cal.name)) shades += `<path d="M${X(a).toFixed(2)} 0V9999M${X(b).toFixed(2)} 0V9999" stroke="${C.gap}" stroke-width=".6" stroke-dasharray="3 3"/>`;
-    if (d.today >= lo && d.today < hi) bg += `<path d="M${X(d.today + .5).toFixed(2)} 0V9999" stroke="${C.now}" stroke-width="1.3"/>`;
+    if (o.now && d.today >= lo && d.today < hi) bg += `<path d="M${X(d.today + .5).toFixed(2)} 0V9999" stroke="${C.now}" stroke-width="1.3"/>`;
   }
   const g = Math.max(.45, .62 * k), at = new Map(d.rows.map((r, i) => [r.id, i])), box = r => d.box(r, X, u, g), mid = i => i * rh + rh / 2;
   const wires = !gantt ? '' : d.rows.flatMap((r, i) => (r.t.preds || []).filter(l => at.has(l.id)).map(l => [l, hot && hot.links.has(l.id + '>' + r.id)]).map(([l, c]) => `<path d="${d.wire(box(d.rows[at.get(l.id)]), box(r), l.type || 'FS', mid(at.get(l.id)), mid(i), rh, g)}" fill="none" stroke="${c ? C.crit : C.wire}" stroke-width="${c ? 1.4 : .9}" marker-end="url(#a${c ? 'c' : ''})"/>`)).join('');

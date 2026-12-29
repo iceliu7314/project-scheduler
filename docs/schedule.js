@@ -7,13 +7,13 @@ const Sched = (() => {
   const today = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
   const dow = n => (((n + 4) % 7) + 7) % 7;
 
-  // f.skip：週末不算工期（工作天）；f.ext：遇國定假日與休假日自動延長；f.hol：自訂休假日
+  // f.skip：工作天（週末不算工期）；false 是日曆天，每一天都算，沒有假日。f.ext：工作天遇國定假日與休假日自動延長；f.hol：自訂休假日
   // f.gov：{ on, y2027: ['2027-01-01 開國紀念日', '+2027-02-20'] }，「+」是補班日
   function calendar(f) {
     const wk = f.skip !== false, ext = f.ext !== false, names = new Map(), extra = new Set();
-    if (f.gov?.on) for (const [k, l] of Object.entries(f.gov)) if (/^y\d{4}$/.test(k) && Array.isArray(l)) for (const d of l)
+    if (wk && f.gov?.on) for (const [k, l] of Object.entries(f.gov)) if (/^y\d{4}$/.test(k) && Array.isArray(l)) for (const d of l)
       d[0] === '+' ? extra.add(toN(d.slice(1, 11))) : names.set(toN(d.slice(0, 10)), d.slice(11) || '國定假日');
-    for (const d of f.hol || []) if (!names.has(toN(d))) names.set(toN(d), '休假日');
+    if (wk) for (const d of f.hol || []) if (!names.has(toN(d))) names.set(toN(d), '休假日');
     const work = n => { n = Math.floor(n); return !(ext && names.has(n)) && (!wk || extra.has(n) || (dow(n) !== 0 && dow(n) !== 6)); };
     const next = n => { while (!work(n)) n = Math.floor(n) + 1; return n; };
     const add = (b, k) => {
@@ -40,9 +40,10 @@ const Sched = (() => {
       kids.get(p).push(id);
     }
     for (const l of kids.values()) l.sort(srt);
+    let top = 0; // WBS 碼：依階層與順序自動編，例如 1.2.1
     const walk = (id, par, lv) => {
       if (by.has(id)) return;
-      const r = { id, t: T.get(id), par, lv, n: rows.length + 1, kids: [] };
+      const up = by.get(par), r = { id, t: T.get(id), par, lv, n: rows.length + 1, kids: [], wbs: up ? `${up.wbs}.${up.kids.length}` : String(++top) };
       by.set(id, r); rows.push(r);
       for (const k of kids.get(id) || []) if (!by.has(k)) { r.kids.push(k); walk(k, id, lv + 1); }
       r.sum = r.kids.length > 0;
