@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>專案排程</title>
+<meta name="claude:search" content="專案管理總覽網站的入口頁，只有一個按鈕，按下後開啟正式網站。網站可排任務、前置作業與甘特圖，並用邀請碼分享資料夾。Launcher page with one button that opens the project scheduler website.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:32px 20px;background:#fff;color:#14261a;font:17px/1.6 "Noto Sans TC","Microsoft JhengHei",sans-serif}
+main{width:100%;max-width:640px}
+svg{display:block;width:100%;height:auto;margin-bottom:36px}
+h1{margin:0 0 8px;font:600 clamp(32px,7vw,46px)/1.1 "Space Grotesk","Noto Sans TC",sans-serif}
+p{margin:0;color:#4c6554}
+a.go{display:block;margin:28px 0 14px;padding:16px 24px;border-radius:4px;background:#2a7a4b;color:#fff;font-size:19px;font-weight:600;text-align:center;text-decoration:none}
+a.go:hover{background:#1f5a38}
+a:focus-visible{outline:3px solid #14261a;outline-offset:3px}
+.url{font-size:14px;overflow-wrap:anywhere;user-select:all}
+</style>
+</head>
+<body>
+<main>
+  <svg viewBox="0 0 640 190" role="img" aria-label="甘特圖示意">
+    <g stroke="#cfe3d4"><path d="M80.500 0V190M160.500 0V190M240.500 0V190M320.500 0V190M400.500 0V190M480.500 0V190M560.500 0V190"/></g>
+    <path d="M10 14H270V28L262 20H18L10 28Z" fill="#1f5a38"/>
+    <rect x="10" y="46" width="130" height="26" rx="3" fill="#2a7a4b"/>
+    <rect x="160" y="86" width="110" height="26" rx="3" fill="#a8dcb6"/><rect x="160" y="86" width="52" height="26" rx="3" fill="#2a7a4b"/>
+    <rect x="290" y="126" width="220" height="26" rx="3" fill="#a8dcb6"/>
+    <path d="M560 151l14 14-14 14-14-14Z" fill="#1f5a38"/>
+    <g fill="none" stroke="#3d5646" stroke-width="2"><path d="M140 59H176V80"/><path d="M270 99H306V120"/><path d="M510 139H560V145"/></g>
+    <g fill="#3d5646"><path d="M171 78h10l-5 8Z"/><path d="M301 118h10l-5 8Z"/><path d="M555 143h10l-5 8Z"/></g>
+  </svg>
+  <h1>專案管理總覽</h1>
+  <p>最新版在正式網站，專案資料也都存在那裡。</p>
+  <a class="go" href="https://iceliu7314.github.io/project-scheduler/" target="_blank" rel="noopener">開啟網站</a>
+  <p class="url">https://iceliu7314.github.io/project-scheduler/</p>
+</main>
+</body>
+</html>
