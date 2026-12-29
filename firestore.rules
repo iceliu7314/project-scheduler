@@ -1,59 +1,78 @@
 rules_version = '2';
-// 所有資料都要先用邀請碼加入（members/{uid} 存在）才能讀寫
+// 每個 Google 帳號有一個自己的環境 spaces/{自己的 uid}；別人要用當天的邀請碼加入後才看得到裡面的資料
 service cloud.firestore {
   match /databases/{database}/documents {
-    function docPath(c, id) { return /databases/$(database)/documents/$(c)/$(id); }
+    function signed() { return request.auth != null; }
     function uid() { return request.auth.uid; }
-    function joined() { return request.auth != null && exists(docPath('members', uid())); }
-    function admin() { return joined() && get(docPath('members', uid())).data.role == 'admin'; }
-    function invite() { return get(docPath('config', 'invite')).data; }
-    function named() { return request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80; }
+    function google() { return signed() && 'google.com' in request.auth.token.firebase.identities; }
+    // 台灣時間的日期編號（從 1970-01-01 起算第幾天），每天午夜換
+    function today() { return int(math.floor((request.time.toMillis() + 28800000) / 86400000.0)); }
+    function named() { let n = request.resource.data.name; return n is string && n.size() > 0 && n.size() <= 80; }
+    function joined(ws) { return signed() && exists(/databases/$(database)/documents/spaces/$(ws)/members/$(uid())); }
+    function admin(ws) { return joined(ws) && get(/databases/$(database)/documents/spaces/$(ws)/members/$(uid())).data.role == 'admin'; }
 
-    function codes() {
-      let d = request.resource.data;
-      return d.keys().hasOnly(['member', 'admin'])
-        && d.member is string && d.member.size() >= 6 && d.admin is string && d.admin.size() >= 6 && d.member != d.admin;
+    // 每人自己的「已加入環境」清單，只有本人看得到
+    match /users/{u}/joined/{ws} { allow read, write: if signed() && uid() == u; }
+
+    // 邀請碼 → 環境 的對照。只能拿完整的碼來查，不能列出
+    match /codes/{code} {
+      allow get: if signed();
+      allow create: if codeOk() && admin(request.resource.data.ws);
+      allow update: if codeOk() && admin(request.resource.data.ws) && (resource.data.day < today() || resource.data.ws == request.resource.data.ws);
+      allow delete: if signed() && admin(resource.data.ws);
+      function codeOk() { return request.resource.data.keys().hasOnly(['ws', 'day']) && request.resource.data.day == today() && code.matches('^[a-z0-9]{6}$'); }
     }
 
-    // 邀請碼：只有管理者讀得到、改得了；第一次由 dev/setup.mjs 建立
-    match /config/invite {
-      allow get: if admin();
-      allow update: if admin() && codes();
-      // 只有文件還不存在時才算 create，所以部署規則後要立刻執行 dev/setup.mjs；之後沒人能再建立
-      allow create: if request.auth != null && codes();
-    }
-    // 加入：寫入自己的成員文件時，邀請碼必須與角色相符
-    match /members/{id} {
-      allow get: if request.auth != null && (uid() == id || admin());
-      allow list: if admin();
-      allow create, update: if request.auth != null && uid() == id
-        && request.resource.data.keys().hasOnly(['code', 'role'])
-        && ((request.resource.data.role == 'member' && request.resource.data.code == invite().member)
-         || (request.resource.data.role == 'admin' && request.resource.data.code == invite().admin));
-      allow delete: if request.auth != null && (uid() == id || admin());
-    }
-    match /people/{id} {
-      allow read: if joined();
-      allow create, update: if joined() && uid() == id && request.resource.data.keys().hasOnly(['name']) && named();
-      allow delete: if joined() && (uid() == id || admin());
-    }
-    // 擁有者（by）或管理者才能改；所有成員都看得到。只有管理者能把擁有者換成別人
-    function mine(d) { return joined() && (d.by == uid() || admin()); }
-    function keepsOwner() { return request.resource.data.by == resource.data.by || (admin() && exists(docPath('members', request.resource.data.by))); }
-    match /folders/{id} {
-      allow read: if joined();
-      allow create: if joined() && request.resource.data.by == uid() && named();
-      allow update: if mine(resource.data) && request.resource.data.by == resource.data.by && named();
-      allow delete: if mine(resource.data);
-    }
-    match /projects/{id} {
-      allow read: if joined();
-      allow create: if joined() && request.resource.data.by == uid() && named();
-      allow update: if mine(resource.data) && keepsOwner() && named();
-      allow delete: if mine(resource.data);
-      match /tasks/{task} {
-        allow read: if joined();
-        allow write: if mine(get(docPath('projects', id)).data);
+    match /spaces/{ws} {
+      allow get: if joined(ws);
+      allow create: if google() && uid() == ws && named() && request.resource.data.keys().hasOnly(['name', 'at']);
+      allow update: if admin(ws) && named() && request.resource.data.keys().hasOnly(['name', 'at']);
+
+      // 當天的邀請碼：只有這個環境的擁有者與管理者看得到
+      match /priv/code {
+        allow get: if admin(ws);
+        allow write: if admin(ws) && request.resource.data.keys().hasOnly(['code', 'day'])
+          && request.resource.data.day == today() && request.resource.data.code.matches('^[a-z0-9]{6}$');
+      }
+      match /members/{id} {
+        function d() { return request.resource.data; }
+        function invite() { return get(/databases/$(database)/documents/spaces/$(ws)/priv/code).data; }
+        allow get: if signed() && (uid() == id || admin(ws));
+        allow list: if admin(ws);
+        // 擁有者建立自己的環境；其他人要當天的邀請碼；管理者可以直接加人（連結 Google 帳號時用）
+        allow create: if signed() && d().keys().hasOnly(['role', 'code']) && (
+          (uid() == id && id == ws && google() && d().role == 'admin')
+          || (uid() == id && d().role == 'member' && d().code == invite().code && invite().day == today())
+          || (admin(ws) && d().role in ['member', 'admin']));
+        allow update: if admin(ws) && id != ws && d().keys().hasOnly(['role', 'code']) && d().role in ['member', 'admin'];
+        allow delete: if signed() && id != ws && (uid() == id || admin(ws));
+      }
+      match /people/{id} {
+        allow read: if joined(ws);
+        allow create, update: if joined(ws) && (uid() == id || admin(ws)) && request.resource.data.keys().hasOnly(['name']) && named();
+        allow delete: if joined(ws) && (uid() == id || admin(ws));
+      }
+      // 開立的人（by）或環境管理者才能改；環境裡所有成員都看得到。只有管理者能把專案轉給別人
+      function mine(d) { return joined(ws) && (d.by == uid() || admin(ws)); }
+      function keepsOwner() {
+        return request.resource.data.by == resource.data.by
+          || (admin(ws) && exists(/databases/$(database)/documents/spaces/$(ws)/members/$(request.resource.data.by)));
+      }
+      match /folders/{id} {
+        allow read: if joined(ws);
+        allow create: if joined(ws) && request.resource.data.by == uid() && named();
+        allow update: if mine(resource.data) && request.resource.data.by == resource.data.by && named();
+        allow delete: if mine(resource.data);
+      }
+      match /projects/{id} {
+        allow read: if joined(ws);
+        allow create: if joined(ws) && request.resource.data.by == uid() && named();
+        allow update: if mine(resource.data) && keepsOwner() && named();
+        allow delete: if mine(resource.data);
+        match /tasks/{task} {
+          allow read: if joined(ws);
+          allow write: if mine(get(/databases/$(database)/documents/spaces/$(ws)/projects/$(id)).data);
+        }
       }
     }
   }

@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>專案管理總覽</title>
-<meta name="description" content="用邀請碼進入的多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
-<meta name="version" content="20261229112552">
+<meta name="description" content="多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
+<meta name="version" content="20261229162045">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
-<link rel="stylesheet" href="style.css?v=20261229112552">
+<link rel="stylesheet" href="style.css?v=20261229162045">
 </head>
 <body>
 <header id="top" hidden>
@@ -27,14 +27,21 @@
     <h1>專案管理總覽</h1>
     <p id="gmsg" role="status">正在連線…</p>
     <div id="gfields" hidden>
+      <button type="button" id="ggl"><svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.9-6.9C35.9 2.4 30.5 0 24 0 14.6 0 6.5 5.4 2.6 13.2l8 6.2C12.5 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M47 24.6c0-1.6-.2-3.1-.4-4.6H24v9h12.9c-.6 3-2.2 5.500-4.800 7.200l7.700 6C44.400 38 47 31.800 47 24.600z"/><path fill="#FBBC05" d="M10.500 28.600a14.500 14.500 0 0 1 0-9.200l-8-6.200a24 24 0 0 0 0 21.600l8-6.200z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.700-6c-2.200 1.500-4.900 2.300-8.200 2.300-6.300 0-11.600-4.200-13.500-9.900l-8 6.200C6.500 42.600 14.600 48 24 48z"/></svg>使用 Google 帳號登入</button>
+      <p class="mut">進入你自己的專案環境，換裝置也能登入。</p>
+      <p class="or"><span>或輸入邀請碼</span></p>
       <label>你的名字<input id="gname" required maxlength="40" autocomplete="name"></label>
-      <label>邀請碼<input id="gcode" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <button class="pri">進入總覽</button>
+      <label>今天的邀請碼<input id="gcode" required maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <button class="pri">加入對方的環境</button>
     </div>
   </form>
 </main>
 
 <main id="home" hidden>
+  <div id="env">
+    <label>環境<select id="envs"></select></label>
+    <button type="button" id="share" hidden>分享邀請碼</button><button type="button" id="joinb">輸入邀請碼加入</button><button type="button" id="link" hidden>連結 Google 帳號</button>
+  </div>
   <form id="nf">
     <label for="nfname" id="nflabel">建立資料夾</label>
     <div><input id="nfname" maxlength="80" autocomplete="off"><button class="pri">建立</button></div>
@@ -76,7 +83,7 @@
 <div id="menu" role="menu" hidden></div>
 <div id="fx" role="dialog" hidden></div>
 <div id="toast" role="status"></div>
-<script src="schedule.js?v=20261229112552"></script>
-<script type="module" src="app.js?v=20261229112552"></script>
+<script src="schedule.js?v=20261229162045"></script>
+<script type="module" src="app.js?v=20261229162045"></script>
 </body>
 </html>

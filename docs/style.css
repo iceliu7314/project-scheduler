@@ -1,6 +1,6 @@
 :root{color-scheme:light;
---bg:#fcfffc;--ink:#14261a;--mut:#4c6554;
---strip:#c9ead0;--pri:#2a7a4b;--act:#2a7a4b;--pale:#e9f6ec;
+--bg:#fff;--ink:#14261a;--mut:#4c6554;
+--strip:#fff;--pri:#2a7a4b;--act:#2a7a4b;--pale:#e9f6ec;
 --line:#cfe3d4;--bar:#a8dcb6;--fill:#2a7a4b;
 --off:#f1f7f2;--now:#c8431a;--deep:#1f5a38;--wire:#3d5646;--sel:#d6f0dc}
 *{box-sizing:border-box;min-width:0}
@@ -14,9 +14,9 @@ button:disabled{opacity:.4;cursor:default}
 .pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}.pri:hover{background:var(--pri);filter:brightness(1.12)}
 :focus-visible{outline:2px solid var(--act);outline-offset:1px}
 .mut{color:var(--mut)}
-#top{display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 16px;background:var(--strip);color:var(--ink)}
+#top{display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 16px;background:var(--strip);color:var(--ink);border-bottom:1px solid var(--line)}
 #top h1{margin:0;font:600 21px/1.2 "Space Grotesk","Noto Sans TC","Microsoft JhengHei",sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#top button{background:transparent;border-color:#2a7a4b80;color:inherit;height:32px;padding:0 9px}#top button:hover{background:#ffffff99}
+#top button{background:transparent;border-color:#2a7a4b80;color:inherit;height:32px;padding:0 9px}#top button:hover{background:var(--pale)}
 #sync{margin-left:auto;font-size:13px;white-space:nowrap}
 #note,#own{margin:0;padding:8px 16px;background:var(--pale);font-size:14px}
 #upd{display:flex;align-items:center;gap:12px;margin:0;padding:6px 16px;background:var(--pale);border-bottom:1px solid var(--line);font-size:14px}
@@ -33,7 +33,7 @@ button:disabled{opacity:.4;cursor:default}
 .f span{display:block;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
 .f .pb{display:flex;align-items:center;gap:8px}.pb i{flex:1;height:8px;background:var(--bar);border-radius:2px;overflow:hidden}.pb i::before{content:"";display:block;height:100%;width:var(--p);background:var(--fill)}
 #gate{flex:1;overflow:auto;display:grid;place-items:center;padding:24px 16px;background:var(--strip)}
-#gf{width:100%;max-width:400px;padding:32px 28px;background:var(--bg);border-radius:6px}
+#gf{width:100%;max-width:400px;padding:32px 28px;background:var(--bg);border:1px solid var(--line);border-radius:6px}
 #gf h1{margin:0 0 10px;font:600 32px/1.1 "Space Grotesk","Noto Sans TC","Microsoft JhengHei",sans-serif}
 #gf label{display:block;font-weight:500;margin-top:16px}
 #gf input{display:block;width:100%;height:48px;margin-top:4px;padding:0 12px;font-size:17px;border:1px solid var(--mut);border-radius:4px;background:var(--bg)}
@@ -117,7 +117,7 @@ dialog .opt input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
 .opt :checked+span{background:var(--pri);border-color:var(--pri);color:#fff}.opt :focus-visible+span{outline:2px solid var(--act);outline-offset:2px}
 .cks{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.cks label{margin:0;padding:4px 0;font-weight:400;overflow-wrap:anywhere}
 .side p{margin:12px 0 0;font-size:14px;overflow-wrap:anywhere}
-#pv{overflow:auto;padding:20px;background:#dfe9e1;display:grid;gap:18px;align-content:start}
+#pv{overflow:auto;padding:20px;background:#eceeec;display:grid;gap:18px;align-content:start}
 #pv img{display:block;width:100%;height:auto;background:#fff;box-shadow:0 1px 6px #0003}
 @media(max-width:700px){.pdf{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{max-height:52dvh;border-right:0;border-bottom:1px solid var(--line);padding:14px}#pv{padding:12px}}
 #title{min-width:0}#top button,#top #sync{flex:none;white-space:nowrap}
@@ -143,3 +143,9 @@ dialog .opt input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
 .b.crit .bg{fill:#f2b5ae}.b.crit .pg,.b.m.crit path{fill:#cf2e2e}.b.crit .gd,.w.crit{stroke:#cf2e2e}.w.crit{stroke-width:2.2}#mkc path{fill:#cf2e2e}
 dialog h3{margin:16px 0 6px;font-size:14px}dialog .mut{font-size:14px}#pl p{margin-bottom:6px}#pl{margin-bottom:12px;font-size:14px}#pl summary{cursor:pointer;padding:4px 0}#pl ul{margin:4px 0 8px;padding-left:22px;columns:2}#pl li{overflow-wrap:anywhere}#pr{font-weight:600}
 dialog .opt label{position:relative}dialog .opt label input{width:1px;height:1px;min-height:0;margin:0;padding:0}
+#ggl{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;border-color:var(--mut);font-weight:600}#gfields p{margin:8px 0 0;font-size:14px}
+#gfields .or{display:flex;align-items:center;gap:12px;margin:24px 0 0;color:var(--mut)}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+#env{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:36px}#env label{display:flex;align-items:center;gap:8px;margin-right:auto;font-size:14px;color:var(--mut)}
+#envs{height:34px;max-width:260px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);font-size:16px}
+#sc{display:block;margin:0 0 14px;padding:14px;background:var(--pale);border-radius:4px;text-align:center;font:600 34px/1.2 Consolas,Menlo,monospace;letter-spacing:.18em;user-select:all;-webkit-user-select:all}
+dialog h3{margin:18px 0 4px;font-size:16px}dialog .mem select{width:auto;min-height:0;height:34px;margin:0;padding:0 6px;font-size:14px}

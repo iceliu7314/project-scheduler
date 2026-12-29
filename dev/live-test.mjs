@@ -1,45 +1,40 @@
-// 對真的 Firebase 測試安全規則與同步。用法：node dev/live-test.mjs <成員碼> <管理者碼>；結束會清掉測試資料。
+// 對真的 Firebase 測試安全規則與同步。用法：node dev/live-test.mjs <環境 id> <該環境今天的邀請碼>
+// 會以「成員」身分加入那個環境，測完離開並清掉測試資料；管理者功能需要 Google 登入，請在網站上測
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, deleteUser } from 'firebase/auth';
 import * as f from 'firebase/firestore';
 import { firebaseConfig } from '../docs/firebase-config.js';
-const [MC, AC] = process.argv.slice(2);
+const [WS, CODE] = process.argv.slice(2), S = 'spaces/' + WS;
 let bad = 0;
 const ok = async (n, p) => { try { const r = await p; console.log('通過', n); return r; } catch (e) { bad++; console.log('失敗', n, e.code || e); } };
 const no = async (n, p) => { try { await p; bad++; console.log('失敗（應該被擋）', n); } catch (e) { if (e.code === 'permission-denied') console.log('通過（有擋下）', n); else { bad++; console.log('失敗', n, e.code || e); } } };
 const mk = async n => { const a = initializeApp(firebaseConfig, n), { user } = await signInAnonymously(getAuth(a)), db = f.getFirestore(a); return { user, id: user.uid, d: p => f.doc(db, p), c: p => f.collection(db, p) }; };
-const [A, B, X] = await Promise.all(['a', 'b', 'x'].map(mk));
-const T = 'zz' + Date.now(), F = 'folders/' + T, P = 'projects/' + T, Q = P + 'b';
+const [B, X, Y] = await Promise.all(['b', 'x', 'y'].map(mk)), day = Math.floor((Date.now() + 288e5) / 864e5);
+const T = 'zz' + Date.now(), F = `${S}/folders/${T}`, Q = `${S}/projects/${T}`;
 await Promise.all([
-  no('沒加入就讀資料夾', f.getDocs(X.c('folders'))), no('沒加入就讀專案', f.getDocs(X.c('projects'))), no('沒加入就讀邀請碼', f.getDoc(X.d('config/invite'))),
-  no('重設邀請碼', f.setDoc(X.d('config/invite'), { member: 'hackhack1', admin: 'hackhack2' })),
-  no('亂猜邀請碼', f.setDoc(X.d('members/' + X.id), { code: 'guess-wrong', role: 'member' })), no('用成員碼當管理者', f.setDoc(X.d('members/' + X.id), { code: MC, role: 'admin' })),
-  no('沒加入就寫任務', f.setDoc(X.d(P + '/tasks/t'), { name: 'x' })),
-  ok('管理者加入', f.setDoc(A.d('members/' + A.id), { code: AC, role: 'admin' })), ok('成員加入', f.setDoc(B.d('members/' + B.id), { code: MC, role: 'member' }))
+  ...['folders', 'projects', 'people', 'members'].map(c => no('外人讀 ' + c, f.getDocs(X.c(`${S}/${c}`)))),
+  no('外人讀環境', f.getDoc(X.d(S))), no('外人讀邀請碼', f.getDoc(X.d(S + '/priv/code'))), no('外人列出所有邀請碼', f.getDocs(X.c('codes'))), no('外人列出所有環境', f.getDocs(X.c('spaces'))),
+  no('外人改邀請碼', f.setDoc(X.d(S + '/priv/code'), { code: 'hack22', day })), no('外人建立對照碼', f.setDoc(X.d('codes/hack22'), { ws: WS, day })),
+  no('亂猜邀請碼', f.setDoc(X.d(`${S}/members/${X.id}`), { role: 'member', code: 'aaaaaa' })), no('不給邀請碼', f.setDoc(X.d(`${S}/members/${X.id}`), { role: 'member' })),
+  no('用邀請碼當管理者', f.setDoc(X.d(`${S}/members/${X.id}`), { role: 'admin', code: CODE })), no('用邀請碼加別人', f.setDoc(X.d(`${S}/members/${Y.id}`), { role: 'member', code: CODE })),
+  no('匿名者建立自己的環境', f.setDoc(X.d('spaces/' + X.id), { name: 'x', at: 1 })), no('匿名者自任環境管理者', f.setDoc(X.d(`spaces/${X.id}/members/${X.id}`), { role: 'admin' })),
+  no('冒充擁有者', f.setDoc(X.d(`${S}/members/${WS}`), { role: 'admin' })), no('讀別人的環境清單', f.getDocs(X.c(`users/${WS}/joined`))), no('舊的資料夾路徑', f.getDocs(X.c('folders'))), no('舊的邀請碼路徑', f.getDoc(X.d('config/invite')))
 ]);
-await Promise.all([ok('管理者名字', f.setDoc(A.d('people/' + A.id), { name: '測試甲' })), ok('成員名字', f.setDoc(B.d('people/' + B.id), { name: '測試乙' }))]);
-await ok('建立資料夾', f.setDoc(A.d(F), { name: '測試', by: A.id }));
-await ok('成員建立自己的專案', f.setDoc(B.d(Q), { name: '測試乙', by: B.id, folder: T }));
-await ok('建立專案', f.setDoc(A.d(P), { name: '測試', by: A.id, folder: T }));
+const link = await ok('用邀請碼查環境', f.getDocFromServer(B.d('codes/' + CODE))); if (link?.data()?.ws !== WS) { bad++; console.log('失敗 對照不符'); }
+for (const U of [B, Y]) { await ok('成員加入', f.setDoc(U.d(`${S}/members/${U.id}`), { role: 'member', code: CODE })); await ok('設定名字', f.setDoc(U.d(`${S}/people/${U.id}`), { name: '測試' })); }
+await ok('成員建立資料夾', f.setDoc(B.d(F), { name: '測試', by: B.id })); await ok('成員建立專案', f.setDoc(B.d(Q), { name: '測試', by: B.id, folder: T }));
 await Promise.all([
-  no('成員讀邀請碼', f.getDoc(B.d('config/invite'))), no('成員列出成員文件', f.getDocs(B.c('members'))), no('成員刪別人的專案', f.deleteDoc(B.d(P))), no('成員刪別人的資料夾', f.deleteDoc(B.d(F))),
-  no('成員改專案建立者', f.updateDoc(B.d(P), { by: B.id })), no('成員移除管理者', f.deleteDoc(B.d('members/' + A.id))), no('成員改別人的專案設定', f.updateDoc(B.d(P), { skip: false })), no('成員在別人的專案加任務', f.setDoc(B.d(P + '/tasks/z'), { name: 'x' })),
-  no('成員改別人的資料夾', f.updateDoc(B.d(F), { name: 'x' })), no('成員把自己的專案轉給別人', f.updateDoc(B.d(Q), { by: A.id })), ok('成員看別人的專案', f.getDocsFromServer(B.c(P + '/tasks'))),
-  ok('成員改自己的專案設定', f.updateDoc(B.d(Q), { skip: false })), ok('管理者讀邀請碼', f.getDoc(A.d('config/invite')))
+  no('成員讀邀請碼', f.getDoc(B.d(S + '/priv/code'))), no('成員列出成員', f.getDocs(B.c(S + '/members'))), no('成員自升管理者', f.setDoc(B.d(`${S}/members/${B.id}`), { role: 'admin' })), no('成員移除擁有者', f.deleteDoc(B.d(`${S}/members/${WS}`))),
+  no('成員改環境名稱', f.updateDoc(B.d(S), { name: 'x' })), no('成員改別人的專案', f.updateDoc(Y.d(Q), { skip: false })), no('成員刪別人的專案', f.deleteDoc(Y.d(Q))), no('成員在別人的專案加任務', f.setDoc(Y.d(Q + '/tasks/z'), { name: 'x' })),
+  no('成員改別人的資料夾', f.updateDoc(Y.d(F), { name: 'x' })), no('成員把專案轉給別人', f.updateDoc(B.d(Q), { by: Y.id })), ok('成員看別人的專案', f.getDocsFromServer(Y.c(Q + '/tasks'))), ok('成員改自己的專案', f.updateDoc(B.d(Q), { skip: false }))
 ]);
-await ok('同步：乙即時收到甲的任務，且同時改不同欄位不互蓋', (async () => {
-  const got = pred => new Promise((r, j) => { const t0 = Date.now(), t = setTimeout(() => j(Error('逾時')), 15000), u = f.onSnapshot(B.c(Q + '/tasks'), s => { const d = s.docs[0]?.data(); if (d && !s.metadata.hasPendingWrites && pred(d)) { clearTimeout(t); u(); r(Date.now() - t0); } }, j); });
-  const g = got(d => d.dur === 5 && d.pct === 40 && d.x.a === 1);
-  await f.setDoc(A.d(Q + '/tasks/t'), { name: '任務', dur: 1, pct: 0, x: { a: 1 } });
-  await Promise.all([f.updateDoc(A.d(Q + '/tasks/t'), { dur: 5 }), f.updateDoc(B.d(Q + '/tasks/t'), { pct: 40 })]);
-  await g;
+await ok('同步：另一位成員即時看到，不同欄位不互蓋', (async () => {
+  const g = new Promise((r, j) => { const t = setTimeout(() => j(Error('逾時')), 15000), u = f.onSnapshot(Y.c(Q + '/tasks'), s => { const d = s.docs[0]?.data(); if (d?.dur === 5 && d.pct === 40 && d.x.a === 1) { clearTimeout(t); u(); r(); } }, j); });
+  await f.setDoc(B.d(Q + '/tasks/t'), { name: '任務', dur: 1, pct: 0, x: { a: 1 } });
+  await Promise.all([f.updateDoc(B.d(Q + '/tasks/t'), { dur: 5 }), f.updateDoc(B.d(Q + '/tasks/t'), { pct: 40 })]); await g;
 })());
-await ok('管理者轉移專案擁有者', f.updateDoc(A.d(P), { by: B.id }));
-await ok('轉移後新擁有者可編輯', f.setDoc(B.d(P + '/tasks/t'), { name: '乙' }));
-await no('成員刪管理者轉出前的資料夾', f.deleteDoc(B.d(F)));
-await ok('移除成員', f.deleteDoc(A.d('members/' + B.id)));
-await no('被移除後讀資料', f.getDocsFromServer(B.c('projects')));
-for (const p of [P + '/tasks/t', Q + '/tasks/t', P, Q, F, 'people/' + B.id, 'people/' + A.id]) await ok('清理 ' + p.split('/')[0], f.deleteDoc(A.d(p)));
-await f.deleteDoc(A.d('members/' + A.id));
-await Promise.all([A, B, X].map(u => deleteUser(u.user)));
+for (const p of [Q + '/tasks/t', Q, F]) await ok('清理', f.deleteDoc(B.d(p)));
+for (const U of [B, Y]) { await ok('清理名字', f.deleteDoc(U.d(`${S}/people/${U.id}`))); await ok('成員離開', f.deleteDoc(U.d(`${S}/members/${U.id}`))); }
+await no('離開後讀資料', f.getDocsFromServer(B.c(S + '/projects')));
+await Promise.all([B, X, Y].map(u => deleteUser(u.user)));
 console.log(bad ? `有 ${bad} 項失敗` : '線上測試全部通過'); process.exit(bad ? 1 : 0);
