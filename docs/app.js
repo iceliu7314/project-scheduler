@@ -149,12 +149,7 @@ function each(list, fn) { // 逐一處理並合併成一次復原
   return all.length && commit(all);
 }
 const A = {
-  add() {
-    const at = cur && cur.id !== '+' ? R(cur.id) : null, id = uid(), ops = [];
-    const par = at ? at.par : null, ord = at ? ordAfter(par, at.id, ops) : lastOrd(null);
-    ops.push({ op: 'set', id, d: blank('新任務', par, ord) });
-    if (commit(ops)) { pick(id, 'name'); if (view === 'gantt') setView('grid'); startEdit(); E?.el.select(); }
-  },
+  add() { insert(cur && cur.id !== '+' ? cur.id : null, 1); },
   indent() {
     const l = picked(); if (!need(l)) return;
     let no = 0;
@@ -185,6 +180,23 @@ const A = {
   col() { colDialog(null); }, cal() { calDialog(); },
   today() { if (view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both'); goto(Sched.today()); }
 };
+// 在 id 的正上方（-1）或正下方（1）插入空白任務，其他列往下推
+function insert(id, dir) {
+  if (ro) return;
+  const at = id && R(id), nid = uid(), ops = [];
+  let par = null, ord;
+  if (!at) ord = lastOrd(null);
+  else if (dir > 0 && at.sum && !closed.has(id)) { par = id; ord = ordAfter(id, null, ops); }
+  else { par = at.par; const s = sibs(par); ord = ordAfter(par, dir > 0 ? id : s[s.indexOf(id) - 1] ?? null, ops); }
+  ops.push({ op: 'set', id: nid, d: blank('新任務', par, ord) });
+  if (commit(ops)) { if (view === 'gantt') setView('grid'); pick(nid, 'name'); startEdit(); E?.el.select(); }
+}
+// 把 list 依序搬到 par 底下、排在 before 之前（null 代表最後）；只改位置，不動內容
+function moveTo(list, par, before) {
+  const S = new Set(list), s = sibs(par), end = before ? s.indexOf(before) : s.length;
+  let prev = s.slice(0, end).filter(k => !S.has(k)).at(-1) ?? null;
+  each(list, id => { const ops = [], ord = ordAfter(par, prev, ops); prev = id; return [...ops, { op: 'up', id, d: { parent: par, ord } }]; });
+}
 function move(dir) {
   const l = picked(); if (!need(l)) return;
   const S = new Set(l);
@@ -204,7 +216,7 @@ function setStart(id, n) {
 /* ---------- 欄位 ---------- */
 const TY = { text: '文字', num: '數字', date: '日期', list: '下拉選項', check: '勾選' };
 function cols() {
-  const b = [{ k: 'n', n: '#', w: 44 }, { k: 'name', n: '任務名稱', w: 230 }, { k: 'dur', n: '工期', w: 66 }, { k: 'start', n: '開始', w: 122, t: 'date' }, { k: 'end', n: '完成', w: 122, t: 'date' }, { k: 'preds', n: '前置作業', w: 96 }, { k: 'pct', n: '進度', w: 64 }];
+  const b = [{ k: 'n', n: '#', w: 60 }, { k: 'name', n: '任務名稱', w: 230 }, { k: 'dur', n: '工期', w: 66 }, { k: 'start', n: '開始', w: 122, t: 'date' }, { k: 'end', n: '完成', w: 122, t: 'date' }, { k: 'preds', n: '前置作業', w: 96 }, { k: 'pct', n: '進度', w: 64 }];
   const x = Object.entries(F?.cols || {}).filter(([, c]) => c && !c.gone).sort((a, b) => a[1].o - b[1].o).map(([k, c]) => ({ k: 'x-' + k, x: k, n: c.n, t: c.t, opts: c.opts || [], w: c.t === 'date' ? 122 : 116 }));
   return [...b, ...x].map(c => ({ ...c, w: widths[c.k] || c.w }));
 }
@@ -264,6 +276,7 @@ function paint() {
   if (cur && cur.id !== '+' && !T.has(cur.id)) { if (E?.id === cur.id) { stopEdit(); toast('這個任務剛被其他人刪除。'); } cur = null; }
   const tpl = `grid-template-columns:${C.map(c => c.w + 'px').join(' ')}`, stick = rows.length < 300 && innerWidth >= 600;
   $('title').textContent = F.name;
+  $('gs').style.setProperty('--nw', C[0].w + 'px');
   $('gh').style = tpl + (ro ? '' : ' 92px'); $('gh').className = stick ? 'stick' : '';
   $('gh').innerHTML = C.map(c => `<div class="k-${c.k}" data-c="${c.k}" title="${esc(c.n)}">${c.x && !ro ? `<button data-col="${esc(c.x)}">${esc(c.n)}</button>` : esc(c.n)}<i></i></div>`).join('') + (ro ? '' : '<div><button data-col="">＋ 欄位</button></div>');
   $('gb').className = stick ? 'stick' : '';
@@ -274,7 +287,8 @@ function paint() {
     let h = `<span>${esc(s)}</span>`;
     if (c.k === 'name') h = `<b class="sp" style="width:${r.lv * 18}px"></b>` + (r.sum ? `<button class="tg" tabindex="-1" aria-expanded="${!closed.has(r.id)}" aria-label="展開或收合">${closed.has(r.id) ? '▶' : '▼'}</button>` : '<b class="sp"></b>') + h;
     if (c.t === 'check') h = `<span>${r.t.x?.[c.x] ? '☑' : '☐'}</span>`;
-    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || c.t === 'num' ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${pin ? '固定開始日；清空可恢復自動排程' : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
+    if (c.k === 'n' && !ro) h = `<b class="grip"></b>${h}<button class="ins" tabindex="-1" aria-label="在第 ${r.n} 列下方插入任務" title="在下方插入任務">＋</button>`;
+    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || c.t === 'num' ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${c.k === 'n' ? (ro ? '' : '拖曳可移動；按右鍵可插入') : pin ? '固定開始日；清空可恢復自動排程' : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
   }).join('') + '</div>').join('') + (ro ? '' : `<div class="r ghost" data-id="+" style="${tpl}">` + C.map(c => `<div class="c k-${c.k}${cur?.id === '+' && c.k === 'name' ? ' cur' : ''}" data-c="${c.k}">${c.k === 'name' ? '<span>＋ 輸入新任務名稱</span>' : ''}</div>`).join('') + '</div>');
   flash.clear();
   $('empty').hidden = !loaded || T.size > 0 || ro;
@@ -407,6 +421,7 @@ $('gb').addEventListener('click', e => {
   const row = e.target.closest('.r'), c = e.target.closest('.c'); if (!row || !c) return;
   const id = row.dataset.id, col = c.dataset.c, same = cur?.id === id && cur.col === (id === '+' ? 'name' : col);
   if (E) { endEdit(true); C = cols(); rows = visible(); }
+  if (e.target.closest('.ins')) return insert(id, 1);
   if (e.target.closest('.tg')) { closed.has(id) ? closed.delete(id) : closed.add(id); store.set('c:' + pid, [...closed]); return paint(); }
   if (id !== '+' && !T.has(id)) return;
   if (id !== '+' && (e.shiftKey || e.ctrlKey || e.metaKey)) {
@@ -419,6 +434,77 @@ $('gb').addEventListener('click', e => {
   if (id === '+' || (same && col !== 'n') || cdef(col)?.t === 'check') startEdit();
 });
 $('gb').addEventListener('dblclick', e => { if (e.target.closest('.c') && !e.target.closest('.tg,.k-n') && !E && cdef(cur?.col)?.t !== 'check') startEdit(); });
+/* 拖曳列編號：放在某列上半部＝插到它前面，下半部＝插到它後面 */
+$('gb').addEventListener('pointerdown', e => {
+  const c = e.target.closest('.k-n'), id = c?.parentNode.dataset.id;
+  if (!c || ro || e.button || id === '+' || e.target.closest('.ins') || (e.pointerType === 'touch' && !sel.has(id))) return;
+  const x0 = e.clientX, y0 = e.clientY; let last = e, list = null, to = null, tick = 0;
+  const line = $('drop'), gs = $('gs');
+  const aim = () => {
+    const y = last.clientY - $('gb').getBoundingClientRect().top, k = Math.max(0, Math.min(rows.length, Math.floor(y / RH))), low = y - k * RH > RH / 2;
+    let par = null, before = null, at = rows.length, lv = 0;
+    if (y < 0) { before = rows[0].id; at = 0; }
+    else if (k < rows.length) {
+      const r = rows[k], next = rows[k + 1];
+      if (!low) { par = r.par; before = r.id; at = k; lv = r.lv; }
+      else if (next?.par === r.id) { par = r.id; before = next.id; at = k + 1; lv = next.lv; }
+      else { const s = sibs(r.par); par = r.par; before = s[s.indexOf(r.id) + 1] ?? null; at = k + 1; lv = r.lv; }
+    }
+    let bad = false; for (let q = par; q; q = R(q).par) bad ||= list.includes(q); // 不能放進自己的子任務
+    to = bad ? null : { par, before };
+    line.hidden = bad; Object.assign(line.style, { top: at * RH - 2 + 'px', left: C[0].w + lv * 18 + 'px', width: Math.max(80, C[1].w - lv * 18) + 'px' });
+  };
+  const stop = () => { clearInterval(tick); line.hidden = true; $('gb').classList.remove('moving'); $('gb').querySelectorAll('.lift').forEach(n => n.classList.remove('lift')); removeEventListener('keydown', esc1, true); };
+  const esc1 = k => { if (k.key === 'Escape' && list) { k.preventDefault(); k.stopPropagation(); to = null; stop(); } };
+  track(e, m => {
+    last = m;
+    if (!list) {
+      if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5 || !T.has(id)) return;
+      if (E) { endEdit(true); C = cols(); rows = visible(); }
+      list = sel.has(id) ? picked() : [id]; drag = { id };
+      $('gb').classList.add('moving');
+      const all = new Set(); const walk = k => { all.add(k); R(k).kids.forEach(walk); }; list.forEach(walk);
+      for (const n of $('gb').children) n.classList.toggle('lift', all.has(n.dataset.id));
+      addEventListener('keydown', esc1, true);
+      tick = setInterval(() => { // 靠近上下緣時自動捲動
+        const b = gs.getBoundingClientRect(), d = last.clientY < b.top + HH + 24 ? -14 : last.clientY > b.bottom - 36 ? 14 : 0;
+        if (d && !line.hidden) { gs.scrollTop += d; aim(); }
+      }, 40);
+    }
+    if ($('gb').classList.contains('moving')) aim();
+  }, m => {
+    if (!list) return;
+    stop(); drag = null; dirty = false; skip = true; setTimeout(() => { skip = false; });
+    const live = list.filter(k => T.has(k)), keep = sel.has(id) ? new Set(sel) : new Set([id]);
+    if (to && m.type === 'pointerup' && live.length && (!to.par || T.has(to.par)) && (!to.before || T.has(to.before))) { moveTo(live, to.par, live.includes(to.before) ? after(to, live) : to.before); }
+    if (T.has(id)) { sel = keep; pick(id, 'name', true); } else draw();
+  });
+});
+let skip = false; // 放開拖曳後的那一下 click 不算點選
+const after = (to, live) => { const s = sibs(to.par); return s.slice(s.indexOf(to.before)).find(k => !live.includes(k)) ?? null; };
+$('gb').addEventListener('click', e => { if (skip) e.stopImmediatePropagation(); }, true);
+
+/* 右鍵選單 */
+const menu = $('menu'), hide = () => { menu.hidden = true; };
+$('gb').addEventListener('contextmenu', e => {
+  const id = e.target.closest('.r')?.dataset.id; if (ro || !id || id === '+' || drag) return;
+  e.preventDefault(); if (E) { endEdit(true); C = cols(); rows = visible(); }
+  if (!T.has(id)) return;
+  pick(id, 'name', sel.has(id));
+  menu.innerHTML = [['above', '在上方插入任務'], ['below', '在下方插入任務'], ['up', '上移'], ['down', '下移'], ['indent', '降階'], ['outdent', '升階'], ['del', '刪除']].map(([k, n]) => `<button role="menuitem" data-m="${k}">${n}</button>`).join('');
+  menu.hidden = false; menu.dataset.id = id;
+  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + 'px'; menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.firstChild.focus({ preventScroll: true });
+});
+menu.onclick = e => { const k = e.target.dataset.m, id = menu.dataset.id; if (!k) return; hide(); if (!T.has(id)) return; if (k === 'above') insert(id, -1); else if (k === 'below') insert(id, 1); else { A[k](); focusCell(); } };
+menu.onkeydown = e => {
+  const b = [...menu.children], i = b.indexOf(document.activeElement);
+  if (e.key === 'Escape') { hide(); focusCell(); } else if (e.key === 'ArrowDown') b[(i + 1) % b.length].focus(); else if (e.key === 'ArrowUp') b[(i + b.length - 1) % b.length].focus(); else return;
+  e.preventDefault();
+};
+addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target)) hide(); }, true);
+$('gs').addEventListener('scroll', hide, { passive: true });
+
 $('gh').addEventListener('click', e => { const b = e.target.closest('[data-col]'); if (b) { if (E) endEdit(true); colDialog(b.dataset.col || null); } });
 $('gh').addEventListener('pointerdown', e => {
   if (e.target.tagName !== 'I') return;
