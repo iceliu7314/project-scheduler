@@ -1,6 +1,6 @@
 // 與 Firebase 溝通的唯一一層：Google 或匿名登入 + 每日邀請碼 + Firestore 即時同步。
 // 每個環境的資料都在 spaces/{擁有者 uid}/ 底下；Store.open 選定環境後，db 的路徑都從那裡算起。
-import { firebaseConfig } from './firebase-config.js?v=20261229162045';
+import { firebaseConfig } from './firebase-config.js?v=20261229163657';
 const V = 'https://www.gstatic.com/firebasejs/13.5.1/';
 let app, fs, au, auth, dbi, uid, root = '';
 
@@ -33,16 +33,25 @@ const random = () => { // 去掉容易看錯的 0 1 i l o；用拒絕取樣避�
   return s;
 };
 const gname = u => (u.displayName || u.providerData[0]?.displayName || '').trim().slice(0, 40);
+const ids = async p => (await fs.getDocsFromServer(fs.collection(dbi, p))).docs;
+const maybe = async p => { try { return await read(p); } catch (e) { if (denied(e)) return null; throw e; } };
+// 可管理的環境（role: admin），以及別人分享給我的資料夾（role: member，依分享的人合併成一組）
 async function listSpaces() {
-  const L = await fs.getDocsFromServer(fs.collection(dbi, `users/${uid}/joined`));
-  const R = await Promise.all(L.docs.map(async ({ id }) => {
-    try {
-      const m = await read(`spaces/${id}/members/${uid}`), s = m && await read('spaces/' + id);
-      if (s) return { id, role: m.role, name: s.name };
-    } catch (e) { if (!denied(e)) throw e; }
-    if (id !== uid) await fs.deleteDoc(abs(`users/${uid}/joined/${id}`)); // 已被移除的環境
+  const [J, F] = await Promise.all([ids(`users/${uid}/joined`), ids(`users/${uid}/folders`)]);
+  const R = (await Promise.all(J.map(async ({ id }) => {
+    const m = await maybe(`spaces/${id}/members/${uid}`), s = m?.role === 'admin' && await maybe('spaces/' + id);
+    if (s) return { id, role: 'admin', name: s.name };
+    if (id !== uid) await fs.deleteDoc(abs(`users/${uid}/joined/${id}`)); // 已失去權限
+  }))).filter(Boolean);
+  const G = new Map();
+  await Promise.all(F.map(async d => {
+    const f = d.id, ws = d.data().ws, at = `spaces/${ws}/folders/${f}`;
+    if (!await maybe(`${at}/members/${uid}`) || !await maybe(at)) return fs.deleteDoc(d.ref); // 已被移除，或資料夾已刪除
+    const o = await maybe(`${at}/people/${ws}`), g = G.get(ws) || { id: ws, role: 'member', name: o?.name || '對方', folders: [] };
+    g.folders.push(f); G.set(ws, g);
   }));
-  return R.filter(Boolean).sort((a, b) => (b.id === uid) - (a.id === uid) || a.name.localeCompare(b.name));
+  for (const g of G.values()) if (!R.some(s => s.id === g.id)) R.push(g);
+  return R.sort((a, b) => (b.id === uid) - (a.id === uid) || a.name.localeCompare(b.name));
 }
 // 登入後的狀態；Google 帳號第一次登入時建立自己的環境
 async function session() {
@@ -90,36 +99,74 @@ export const Store = {
     }
     return session();
   },
-  // 邀請碼由資料庫規則比對；回傳加入的環境 id
+  // 開始同步目前環境。成員只能逐一監看自己加入的資料夾，三種資料各自合併後再交給畫面
+  watch(sp, on, bad) {
+    if (sp.role === 'admin') { for (const k of ['people', 'folders', 'projects']) db.collection(k).onSnapshot(on[k], bad); return; }
+    const join = k => {
+      const P = new Map();
+      return f => s => { P.set(f, s); if (P.size === sp.folders.length) on[k]({ metadata: { fromCache: [...P.values()].some(x => x.metadata.fromCache) }, docs: [...P.values()].flatMap(x => x.docs) }); };
+    };
+    const people = join('people'), folders = join('folders'), projects = join('projects'), opt = { includeMetadataChanges: true };
+    for (const f of sp.folders) {
+      db.collection(`folders/${f}/people`).onSnapshot(people(f), bad);
+      fs.onSnapshot(ref('folders/' + f), opt, d => folders(f)({ metadata: d.metadata, docs: d.exists() ? [{ id: d.id, data: () => d.data() }] : [] }), bad);
+      col(fs.query(fs.collection(dbi, root + 'projects'), fs.where('folder', '==', f))).onSnapshot(projects(f), bad);
+    }
+  },
+  // 邀請碼由資料庫規則比對；回傳加入的環境與資料夾
   async join(code, name) {
     if (!/^[a-z0-9]{6}$/.test(code)) throw fail('bad_code');
     if (!auth.currentUser) await au.signInAnonymously(auth);
     uid = auth.currentUser.uid;
-    const c = await read('codes/' + code); if (!c) throw fail('bad_code');
-    const s = 'spaces/' + c.ws;
-    if (!await read(`${s}/members/${uid}`)) {
-      try { await fs.setDoc(abs(`${s}/members/${uid}`), { role: 'member', code }); } catch (e) { throw denied(e) ? fail('bad_code') : e; }
-      await fs.setDoc(abs(`${s}/people/${uid}`), { name });
+    const c = await read('codes/' + code); if (!c?.folder) throw fail('bad_code');
+    const { ws, folder } = c, s = 'spaces/' + ws, at = `${s}/folders/${folder}`;
+    if ((await read(`${s}/members/${uid}`))?.role === 'admin') return { ws, folder };
+    if (!await read(`${at}/members/${uid}`)) {
+      try { await fs.setDoc(abs(`${at}/members/${uid}`), { code }); } catch (e) { throw denied(e) ? fail('bad_code') : e; }
     }
-    await fs.setDoc(abs(`users/${uid}/joined/${c.ws}`), { at: Date.now() });
-    return c.ws;
+    await Promise.all([fs.setDoc(abs(`${at}/people/${uid}`), { name }), fs.setDoc(abs(`${s}/people/${uid}`), { name, folder }), fs.setDoc(abs(`users/${uid}/folders/${folder}`), { ws })]);
+    return { ws, folder };
   },
-  // 今天的邀請碼；今天還沒有，或要求換一組時才產生。兩台裝置同時開啟也只會有一組
-  code: renew => fs.runTransaction(dbi, async t => {
-    const p = ref('priv/code'), old = (await t.get(p)).data(), day = today();
-    if (old && old.day === day && !renew) return old.code;
-    const ws = root.split('/')[1], before = old && abs('codes/' + old.code), link = before && (await t.get(before)).data(), code = random();
-    t.set(p, { code, day }); t.set(abs('codes/' + code), { ws, day });
-    if (link?.ws === ws) t.delete(before);
+  // 某個資料夾今天的邀請碼；今天還沒有，或要求換一組時才產生。兩台裝置同時開啟也只會有一組
+  async code(folder, renew) {
+    const at = 'folders/' + folder, ws = root.split('/')[1];
+    const code = await fs.runTransaction(dbi, async t => {
+      const p = ref(at + '/priv/code'), old = (await t.get(p)).data(), day = today();
+      if (old && old.day === day && !renew) return old.code;
+      const before = old && abs('codes/' + old.code), link = before && (await t.get(before)).data(), code = random();
+      t.set(p, { code, day }); t.set(abs('codes/' + code), { ws, folder, day });
+      if (link?.ws === ws && link.folder === folder) t.delete(before);
+      return code;
+    });
+    // 成員看不到整個環境的名單，所以把管理者的名字放一份在資料夾裡
+    const [A, P] = await Promise.all([ids(root + 'members'), ids(root + 'people')]);
+    await Promise.all(A.map(m => { const n = P.find(p => p.id === m.id)?.data().name; return n && fs.setDoc(ref(`${at}/people/${m.id}`), { name: n }); }));
     return code;
-  }),
+  },
   async rename(name, spaces) {
-    await Promise.all(spaces.map(s => fs.setDoc(abs(`spaces/${s.id}/people/${uid}`), { name })));
+    for (const s of spaces) {
+      const own = `spaces/${s.id}`, F = s.role === 'admin' ? (await ids(own + '/folders')).map(d => d.id) : s.folders;
+      await fs.setDoc(abs(`${own}/people/${uid}`), s.role === 'admin' ? { name } : { name, folder: F[0] });
+      await Promise.all(F.map(async f => { const p = `${own}/folders/${f}/people/${uid}`; if (await read(p)) await fs.setDoc(abs(p), { name }); }));
+    }
     if (spaces.some(s => s.id === uid)) await fs.updateDoc(abs('spaces/' + uid), { name });
   },
-  async quit(ws) { await fs.deleteDoc(abs(`spaces/${ws}/members/${uid}`)); await fs.deleteDoc(abs(`users/${uid}/joined/${ws}`)); },
+  async quit(s) {
+    if (s.role === 'admin') { await fs.deleteDoc(abs(`spaces/${s.id}/members/${uid}`)); await fs.deleteDoc(abs(`users/${uid}/joined/${s.id}`)); return; }
+    for (const f of s.folders) {
+      const at = `spaces/${s.id}/folders/${f}`;
+      await fs.deleteDoc(abs(`${at}/people/${uid}`)); await fs.deleteDoc(abs(`${at}/members/${uid}`)); await fs.deleteDoc(abs(`users/${uid}/folders/${f}`));
+    }
+  },
   leave: () => au.signOut(auth),
-  members: async () => (await fs.getDocsFromServer(fs.collection(dbi, root + 'members'))).docs.map(d => ({ id: d.id, role: d.data().role })),
-  setRole: (id, role) => fs.setDoc(ref('members/' + id), { role }),
-  kick: id => fs.deleteDoc(ref('members/' + id))
+  admins: async () => (await ids(root + 'members')).filter(d => d.data().role === 'admin').map(d => d.id),
+  dropAdmin: id => fs.deleteDoc(ref('members/' + id)),
+  members: async f => (await ids(`${root}folders/${f}/members`)).map(d => d.id),
+  kick: (f, id) => fs.deleteDoc(ref(`folders/${f}/members/${id}`)),
+  // 刪除資料夾時，先收回邀請碼與成員
+  async dropFolder(f) {
+    const at = `${root}folders/${f}`; await fs.deleteDoc(abs(at + '/priv/code'));
+    for (const k of ['members', 'people']) await Promise.all((await ids(`${at}/${k}`)).map(d => fs.deleteDoc(d.ref)));
+    await fs.deleteDoc(abs(at));
+  }
 };

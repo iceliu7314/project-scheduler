@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <title>專案管理總覽</title>
 <meta name="description" content="多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
-<meta name="version" content="20261229162045">
+<meta name="version" content="20261229163657">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
-<link rel="stylesheet" href="style.css?v=20261229162045">
+<link rel="stylesheet" href="style.css?v=20261229163657">
 </head>
 <body>
 <header id="top" hidden>
   <button id="back" type="button" hidden>← 返回</button>
   <h1 id="title">專案管理總覽</h1>
   <button id="rename" type="button" hidden>改名</button>
+  <button id="share" type="button" hidden>分享</button>
   <span id="sync" role="status"></span>
   <button id="acct" type="button">我的帳號</button>
 </header>
@@ -32,7 +33,7 @@
       <p class="or"><span>或輸入邀請碼</span></p>
       <label>你的名字<input id="gname" required maxlength="40" autocomplete="name"></label>
       <label>今天的邀請碼<input id="gcode" required maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <button class="pri">加入對方的環境</button>
+      <button class="pri">加入對方的資料夾</button>
     </div>
   </form>
 </main>
@@ -40,7 +41,7 @@
 <main id="home" hidden>
   <div id="env">
     <label>環境<select id="envs"></select></label>
-    <button type="button" id="share" hidden>分享邀請碼</button><button type="button" id="joinb">輸入邀請碼加入</button><button type="button" id="link" hidden>連結 Google 帳號</button>
+    <button type="button" id="joinb">輸入邀請碼加入</button><button type="button" id="link" hidden>連結 Google 帳號</button>
   </div>
   <form id="nf">
     <label for="nfname" id="nflabel">建立資料夾</label>
@@ -83,7 +84,7 @@
 <div id="menu" role="menu" hidden></div>
 <div id="fx" role="dialog" hidden></div>
 <div id="toast" role="status"></div>
-<script src="schedule.js?v=20261229162045"></script>
-<script type="module" src="app.js?v=20261229162045"></script>
+<script src="schedule.js?v=20261229163657"></script>
+<script type="module" src="app.js?v=20261229163657"></script>
 </body>
 </html>

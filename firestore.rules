@@ -1,5 +1,5 @@
 rules_version = '2';
-// 每個 Google 帳號有一個自己的環境 spaces/{自己的 uid}；別人要用當天的邀請碼加入後才看得到裡面的資料
+// 每個 Google 帳號有一個自己的環境 spaces/{自己的 uid}；別人用某個資料夾當天的邀請碼加入後，只看得到那個資料夾
 service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null; }
@@ -8,70 +8,92 @@ service cloud.firestore {
     // 台灣時間的日期編號（從 1970-01-01 起算第幾天），每天午夜換
     function today() { return int(math.floor((request.time.toMillis() + 28800000) / 86400000.0)); }
     function named() { let n = request.resource.data.name; return n is string && n.size() > 0 && n.size() <= 80; }
-    function joined(ws) { return signed() && exists(/databases/$(database)/documents/spaces/$(ws)/members/$(uid())); }
-    function admin(ws) { return joined(ws) && get(/databases/$(database)/documents/spaces/$(ws)/members/$(uid())).data.role == 'admin'; }
+    function spMember(ws, id) { return /databases/$(database)/documents/spaces/$(ws)/members/$(id); }
+    function foMember(ws, f, id) { return /databases/$(database)/documents/spaces/$(ws)/folders/$(f)/members/$(id); }
+    // 管理者：環境擁有者，或擁有者另一個身分；看得到整個環境
+    function admin(ws) { return signed() && exists(spMember(ws, uid())) && get(spMember(ws, uid())).data.role == 'admin'; }
+    // 資料夾成員：用邀請碼加入，只看得到這個資料夾
+    function guest(ws, f) { return signed() && exists(foMember(ws, f, uid())); }
+    function sees(ws, f) { return admin(ws) || guest(ws, f); }
+    function codeFmt(c) { return c.matches('^[a-z0-9]{6}$'); }
 
-    // 每人自己的「已加入環境」清單，只有本人看得到
+    // 每人自己的清單，只有本人看得到：可管理的環境、已加入的資料夾
     match /users/{u}/joined/{ws} { allow read, write: if signed() && uid() == u; }
+    match /users/{u}/folders/{f} { allow read, write: if signed() && uid() == u; }
 
-    // 邀請碼 → 環境 的對照。只能拿完整的碼來查，不能列出
+    // 邀請碼 → 資料夾 的對照。只能拿完整的碼來查，不能列出
     match /codes/{code} {
       allow get: if signed();
       allow create: if codeOk() && admin(request.resource.data.ws);
       allow update: if codeOk() && admin(request.resource.data.ws) && (resource.data.day < today() || resource.data.ws == request.resource.data.ws);
       allow delete: if signed() && admin(resource.data.ws);
-      function codeOk() { return request.resource.data.keys().hasOnly(['ws', 'day']) && request.resource.data.day == today() && code.matches('^[a-z0-9]{6}$'); }
+      function codeOk() { return request.resource.data.keys().hasOnly(['ws', 'folder', 'day']) && request.resource.data.day == today() && codeFmt(code); }
     }
 
     match /spaces/{ws} {
-      allow get: if joined(ws);
+      allow get: if admin(ws);
       allow create: if google() && uid() == ws && named() && request.resource.data.keys().hasOnly(['name', 'at']);
       allow update: if admin(ws) && named() && request.resource.data.keys().hasOnly(['name', 'at']);
 
-      // 當天的邀請碼：只有這個環境的擁有者與管理者看得到
-      match /priv/code {
-        allow get: if admin(ws);
-        allow write: if admin(ws) && request.resource.data.keys().hasOnly(['code', 'day'])
-          && request.resource.data.day == today() && request.resource.data.code.matches('^[a-z0-9]{6}$');
-      }
       match /members/{id} {
         function d() { return request.resource.data; }
-        function invite() { return get(/databases/$(database)/documents/spaces/$(ws)/priv/code).data; }
         allow get: if signed() && (uid() == id || admin(ws));
         allow list: if admin(ws);
-        // 擁有者建立自己的環境；其他人要當天的邀請碼；管理者可以直接加人（連結 Google 帳號時用）
-        allow create: if signed() && d().keys().hasOnly(['role', 'code']) && (
-          (uid() == id && id == ws && google() && d().role == 'admin')
-          || (uid() == id && d().role == 'member' && d().code == invite().code && invite().day == today())
-          || (admin(ws) && d().role in ['member', 'admin']));
-        allow update: if admin(ws) && id != ws && d().keys().hasOnly(['role', 'code']) && d().role in ['member', 'admin'];
+        // 擁有者建立自己的環境；管理者可以加入自己的另一個身分（連結 Google 帳號時用）
+        allow create: if signed() && d().keys().hasOnly(['role']) && d().role == 'admin'
+          && ((uid() == id && id == ws && google()) || admin(ws));
         allow delete: if signed() && id != ws && (uid() == id || admin(ws));
       }
+      // 全部人的名字，只有管理者看得到；資料夾成員寫入時要指出自己加入的資料夾
       match /people/{id} {
-        allow read: if joined(ws);
-        allow create, update: if joined(ws) && (uid() == id || admin(ws)) && request.resource.data.keys().hasOnly(['name']) && named();
-        allow delete: if joined(ws) && (uid() == id || admin(ws));
+        function d() { return request.resource.data; }
+        allow read: if admin(ws);
+        allow create, update: if signed() && named() && d().keys().hasOnly(['name', 'folder'])
+          && (admin(ws) || (uid() == id && d().folder is string && guest(ws, d().folder)));
+        allow delete: if admin(ws);
       }
-      // 開立的人（by）或環境管理者才能改；環境裡所有成員都看得到。只有管理者能把專案轉給別人
-      function mine(d) { return joined(ws) && (d.by == uid() || admin(ws)); }
-      function keepsOwner() {
-        return request.resource.data.by == resource.data.by
-          || (admin(ws) && exists(/databases/$(database)/documents/spaces/$(ws)/members/$(request.resource.data.by)));
+      match /folders/{f} {
+        function base() { return /databases/$(database)/documents/spaces/$(ws)/folders/$(f); }
+        allow get: if sees(ws, f);
+        allow list: if admin(ws);
+        allow create: if admin(ws) && request.resource.data.by == uid() && named();
+        allow update: if admin(ws) && request.resource.data.by == resource.data.by && named();
+        allow delete: if admin(ws);
+
+        // 這個資料夾當天的邀請碼：只有管理者看得到
+        match /priv/code {
+          allow get, delete: if admin(ws);
+          allow create, update: if admin(ws) && request.resource.data.keys().hasOnly(['code', 'day'])
+            && request.resource.data.day == today() && codeFmt(request.resource.data.code);
+        }
+        match /members/{id} {
+          function invite() { return get(/databases/$(database)/documents/spaces/$(ws)/folders/$(f)/priv/code).data; }
+          allow get: if signed() && (uid() == id || admin(ws));
+          allow list: if admin(ws);
+          allow create: if signed() && uid() == id && request.resource.data.keys().hasOnly(['code']) && exists(base())
+            && request.resource.data.code == invite().code && invite().day == today();
+          allow delete: if signed() && (uid() == id || admin(ws));
+        }
+        match /people/{id} {
+          allow read: if sees(ws, f);
+          allow create, update: if sees(ws, f) && (uid() == id || admin(ws)) && request.resource.data.keys().hasOnly(['name']) && named();
+          allow delete: if signed() && (uid() == id || admin(ws));
+        }
       }
-      match /folders/{id} {
-        allow read: if joined(ws);
-        allow create: if joined(ws) && request.resource.data.by == uid() && named();
-        allow update: if mine(resource.data) && request.resource.data.by == resource.data.by && named();
-        allow delete: if mine(resource.data);
-      }
+      // 開立的人（by）或管理者才能改；同資料夾的成員都看得到。只有管理者能把專案轉給別人或換資料夾
+      function mine(d) { return admin(ws) || (d.by == uid() && guest(ws, d.folder)); }
       match /projects/{id} {
-        allow read: if joined(ws);
-        allow create: if joined(ws) && request.resource.data.by == uid() && named();
-        allow update: if mine(resource.data) && keepsOwner() && named();
+        function d() { return request.resource.data; }
+        function moved() { return d().by != resource.data.by || d().folder != resource.data.folder; }
+        allow read: if sees(ws, resource.data.folder);
+        allow create: if signed() && d().by == uid() && named() && d().folder is string && sees(ws, d().folder);
+        allow update: if mine(resource.data) && named() && d().folder is string
+          && (!moved() || (admin(ws) && (exists(foMember(ws, d().folder, d().by)) || exists(spMember(ws, d().by)))));
         allow delete: if mine(resource.data);
         match /tasks/{task} {
-          allow read: if joined(ws);
-          allow write: if mine(get(/databases/$(database)/documents/spaces/$(ws)/projects/$(id)).data);
+          function p() { return get(/databases/$(database)/documents/spaces/$(ws)/projects/$(id)).data; }
+          allow read: if sees(ws, p().folder);
+          allow write: if mine(p());
         }
       }
     }
