@@ -1,5 +1,5 @@
-import { makePages, svgUrl, toPdf } from './export.js?v=20261229165025';
-import { Store } from './store.js?v=20261229165025';
+import { makePages, svgUrl, toPdf } from './export.js?v=20261229170228';
+import { Store } from './store.js?v=20261229170228';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -18,7 +18,7 @@ let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = f
 let undo = [], redo = [], flash = new Set();
 let view = store.get('view', innerWidth < 600 ? 'grid' : 'both'), zoom = store.get('zoom', 'd');
 let widths = store.get('w', {}), closed = new Set();
-const G = { crit: false, time: false, half: false, hol: true, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
+const G = { crit: false, time: false, half: false, hol: true, pct: false, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
 const md = n => show(n).slice(5).replace(/^0/, '').replace('/0', '/');
 const when = r => { const a = md(r.ds) + (G.half ? ' ' + r.sp : ''), b = md(r.de) + (G.half ? ' ' + r.ep : ''); return r.ms || a === b ? a : r.ds === r.de ? `${a}–${r.ep}` : `${a} – ${b}`; };
 if (innerWidth < 600 && view === 'both') view = 'grid';
@@ -229,9 +229,9 @@ function toggleHalf(id, col) {
 }
 
 /* ---------- 欄位 ---------- */
-const TY = { text: '文字', num: '數字', date: '日期', list: '下拉選項', check: '勾選' };
-function cols() {
-  const b = [{ k: 'n', n: '#', w: 60 }, { k: 'name', n: '任務名稱', w: 230 }, { k: 'dur', n: '工期', w: 74 }, { k: 'start', n: '開始', w: G.half ? 154 : 122, t: 'date' }, { k: 'end', n: '完成', w: G.half ? 154 : 122, t: 'date' }, { k: 'preds', n: '前置作業', w: 102 }, { k: 'pct', n: '進度', w: 74 }];
+const TY = { text: '文字', num: '數字', pct: '百分比 (%)', date: '日期', list: '下拉選項', check: '勾選' };
+function cols(all) { // all：連隱藏的進度欄也算
+  const b = [{ k: 'n', n: '#', w: 60 }, { k: 'name', n: '任務名稱', w: 230 }, { k: 'dur', n: '工期', w: 74 }, { k: 'start', n: '開始', w: G.half ? 154 : 122, t: 'date' }, { k: 'end', n: '完成', w: G.half ? 154 : 122, t: 'date' }, { k: 'preds', n: '前置作業', w: 102 }, ...(all || G.pct ? [{ k: 'pct', n: '進度', w: 74 }] : [])];
   const x = Object.entries(F?.cols || {}).filter(([, c]) => c && !c.gone).sort((a, b) => a[1].o - b[1].o).map(([k, c]) => ({ k: 'x-' + k, x: k, n: c.n, t: c.t, opts: c.opts || [], w: c.t === 'date' ? 122 : 116 }));
   const at = k => { const i = (F?.ord || []).indexOf(k); return i < 0 ? 1e6 : i; }; // 編號與名稱固定在最左邊；新欄位排最後
   return [...b.slice(0, 2), ...[...b.slice(2), ...x].sort((a, c) => at(a.k) - at(c.k))].map(c => ({ ...c, w: Math.max(widths[c.k] || c.w, G.half && ['start', 'end'].includes(c.k) ? 148 : 0) }));
@@ -240,7 +240,8 @@ function cols() {
 function moveCol(k, i) {
   const l = cols().slice(2).map(c => c.k), j = l.indexOf(k); if (j < 0) return;
   l.splice(j, 1); l.splice(Math.max(0, i), 0, k);
-  if (l.join() !== cols().slice(2).map(c => c.k).join()) commit([{ op: 'up', id: '@', d: { ord: l } }]);
+  if (!G.pct) { const a = cols(true).slice(2).map(c => c.k); l.splice(l.indexOf(a[a.indexOf('pct') - 1]) + 1, 0, 'pct'); } // 記住進度欄的位置
+  if (l.join() !== cols(true).slice(2).map(c => c.k).join()) commit([{ op: 'up', id: '@', d: { ord: l } }]);
 }
 function colDialog(k) {
   const c = k ? F.cols[k] : { n: '', t: 'text' }, all = cols().slice(2), i = all.findIndex(c => c.x === k);
@@ -373,7 +374,7 @@ function visible() {
 }
 const unfold = () => sch.rows.filter(r => { for (let p = R(r.par); p; p = R(p.par)) if (closed.has(p.id)) return false; return true; });
 function text(r, c) {
-  if (c.x) { const v = r.t.x?.[c.x]; return v == null || v === false ? '' : c.t === 'date' ? String(v).replaceAll('-', '/') : String(v); }
+  if (c.x) { const v = r.t.x?.[c.x]; return v == null || v === false ? '' : c.t === 'date' ? String(v).replaceAll('-', '/') : String(v) + (c.t === 'pct' && Number.isFinite(v) ? '%' : ''); }
   return { n: r.n, name: r.t.name, dur: r.dur + ' 天', start: show(r.ds) + (G.half ? ' ' + r.sp : ''), end: show(r.de) + (G.half ? ' ' + r.ep : ''), preds: Sched.fmtPreds(r.t, sch.by), pct: r.pct + '%' }[c.k];
 }
 const FI = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1.5h10L7 6.5V11L5 9.5v-3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
@@ -401,7 +402,7 @@ function paint() {
     if (G.half && !ro && !r.sum && (c.k === 'start' || c.k === 'end')) h = `<span>${show(c.k === 'start' ? r.ds : r.de)}</span><button class="hf" tabindex="-1" title="切換上午／下午">${c.k === 'start' ? r.sp : r.ep}</button>`;
     if (c.t === 'check') h = `<span>${r.t.x?.[c.x] ? '☑' : '☐'}</span>`;
     if (c.k === 'n' && !ro) h = `<b class="grip"></b>${h}<button class="ins" tabindex="-1" aria-label="在第 ${r.n} 列下方插入任務" title="在下方插入任務">＋</button>`;
-    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || c.t === 'num' ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${c.k === 'n' ? (ro ? '' : '拖曳可移動；按右鍵可插入') : pin ? '固定開始日；清空可恢復自動排程' : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
+    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || ['num', 'pct'].includes(c.t) ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${c.k === 'n' ? (ro ? '' : '拖曳可移動；按右鍵可插入') : pin ? '固定開始日；清空可恢復自動排程' : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
   }).join('') + '</div>').join('') + (ro ? '' : `<div class="r ghost" data-id="+" style="${tpl}">` + C.map(c => `<div class="c k-${c.k}${cur?.id === '+' && c.k === 'name' ? ' cur' : ''}" data-c="${c.k}">${c.k === 'name' ? '<span>＋ 輸入新任務名稱</span>' : ''}</div>`).join('') + '</div>');
   flash.clear();
   $('empty').hidden = !loaded || T.size > 0 || ro;
@@ -476,7 +477,7 @@ function put(id, col, v) {
   const up = d => commit([{ op: 'up', id, d }]), num = s => parseFloat(s.normalize('NFKC').replace(/[,\s]/g, ''));
   if (c.x) {
     let x = v || null;
-    if (x && c.t === 'num' && !Number.isFinite(x = num(v))) return toast(`「${c.n}」請輸入數字。`);
+    if (x && ['num', 'pct'].includes(c.t) && !Number.isFinite(x = num(v))) return toast(`「${c.n}」請輸入數字${c.t === 'pct' ? '，例如 50 或 50%' : ''}。`);
     if (x && c.t === 'date' && !(x = Sched.parseDate(v))) return toast('日期請寫成 2027/1/5。');
     return setX(id, c, typeof x === 'string' ? x.slice(0, 2000) : x);
   }
@@ -613,7 +614,7 @@ const hide = () => { menu.hidden = true; from?.setAttribute('aria-expanded', 'fa
 const MENUS = {
   edit: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], ['wrap', '把選取的包成摘要任務'], null, ['up', '上移'], ['down', '下移'], null, ['link', '依序連結選取的任務'], ['unlink', '移除前置作業'], null, ['del', '刪除任務']],
   proj: [['col', '新增欄位'], ['cal', '行事曆與工期'], ['rename', '專案名稱']],
-  gantt: [['g-crit', '要徑線'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日虛線']],
+  gantt: [['g-crit', '要徑線'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日虛線'], null, ['g-pct', '進度欄位']],
   row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['del', '刪除任務']]
 };
 function popup(name, x, y, btn) {
@@ -624,7 +625,9 @@ function popup(name, x, y, btn) {
 }
 function setG(k) { // 甘特圖顯示選項：記在自己的瀏覽器
   G[k] = !G[k]; store.set('gopt', G); menu.querySelector(`[data-m="g-${k}"]`)?.setAttribute('aria-checked', G[k]);
-  if (G[k] && k !== 'half' && view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both');
+  if (k === 'pct' && !G.pct) { flt.delete('pct'); if (cur?.col === 'pct') cur.col = 'name'; }
+  if (k === 'pct' && G.pct && view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
+  if (G[k] && !['half', 'pct'].includes(k) && view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both');
   setZoom(zoom); paint();
 }
 A.above = () => cur && cur.id !== '+' ? insert(cur.id, -1) : A.add();
@@ -686,7 +689,7 @@ const hideF = () => { fx.hidden = true; fkey = null; };
 function filterBox(k, btn) {
   if (fkey === k) return hideF();
   if (E) endEdit(true); hide();
-  const c = cdef(k), f = flt.get(k) || {}, date = c.t === 'date', num = c.t === 'num' || k === 'dur' || k === 'pct', i = C.findIndex(x => x.k === k); fkey = k;
+  const c = cdef(k), f = flt.get(k) || {}, date = c.t === 'date', num = ['num', 'pct'].includes(c.t) || k === 'dur' || k === 'pct', i = C.findIndex(x => x.k === k); fkey = k;
   const vals = date || num || k === 'name' || k === 'preds' ? [] : [...new Set(sch.rows.map(r => fval(r, c)))].sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b, 'zh-Hant')).slice(0, 300);
   const rng = v => v == null ? '' : date ? Sched.toS(v) : v, ty = date ? 'date' : 'number';
   fx.setAttribute('aria-label', `篩選「${c.n}」`);

@@ -64,7 +64,7 @@ export function makePages(d, o) {
     part.forEach((r, i) => {
       const y = i * rh, base = y + rh / 2 + fs * .36; let x = 0;
       cols.forEach((c, j) => {
-        const ind = c.k === 'name' ? r.lv * 12 * k : 0, right = ['dur', 'pct', 'n'].includes(c.k) || c.t === 'num', v = cut(d.text(r, c), w[j] - 9 - ind, fs, r.sum);
+        const ind = c.k === 'name' ? r.lv * 12 * k : 0, right = ['dur', 'pct', 'n'].includes(c.k) || ['num', 'pct'].includes(c.t), v = cut(d.text(r, c), w[j] - 9 - ind, fs, r.sum);
         s += right ? txt(x + w[j] - 5, base, v, fs, { bold: r.sum, anchor: 'end' }) : txt(x + 5 + ind, base, v, fs, { bold: r.sum }); x += w[j];
       });
       if (gantt) {
