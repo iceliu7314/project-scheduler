@@ -66,7 +66,7 @@ const Sched = (() => {
           x0 = Math.min(x0, c.x0); x1 = Math.max(x1, c.x1); w += c.w; wp += c.wp;
         }
         if (S === Infinity) { S = ds = x0 = cal.next(p0); E = S; de = S; x1 = S + 1; }
-        Object.assign(r, { S, E, ds, de, x0, x1, w, wp, dur: cal.count(S, E), pct: w ? Math.round(wp / w) : 0, eod: true });
+        Object.assign(r, { S, E, ds, de, x0, x1, w, wp, dur: r.t.sd ?? cal.count(S, E), pct: w ? Math.round(wp / w) : 0, eod: true });
       } else {
         const t = r.t, d = Math.max(0, t.dur ?? 1);
         let b = toN(t.start) ?? p0, eod = false; const L = [];
@@ -80,7 +80,10 @@ const Sched = (() => {
           L.push({ id: l.id, to: a.id, fin, cand });
           if (cand > b) { b = cand; eod = P.ms ? P.eod : fin; }
         }
-        if (d) { const S = cal.next(b), E = cal.add(S, d); Object.assign(r, { S, E, ds: Math.floor(S), de: Math.ceil(E) - 1, x0: S, x1: E, ms: false }); }
+        if (t.at) { // 自動更新的子任務：直接用來源專案算好的時刻
+          const { s: S, e: E, eod } = t.at, n = eod ? Math.ceil(S) - 1 : Math.floor(S);
+          Object.assign(r, d ? { S, E, ds: Math.floor(S), de: Math.ceil(E) - 1, x0: S, x1: E, ms: false } : { S, E, ds: n, de: n, x0: n, x1: n + 1, ms: true, eod });
+        } else if (d) { const S = cal.next(b), E = cal.add(S, d); Object.assign(r, { S, E, ds: Math.floor(S), de: Math.ceil(E) - 1, x0: S, x1: E, ms: false }); }
         else { if (!eod) b = cal.next(b); const n = eod ? Math.ceil(b) - 1 : Math.floor(b); Object.assign(r, { S: b, E: b, ds: n, de: n, x0: n, x1: n + 1, ms: true, eod }); }
         r.drv = L.filter(l => l.cand === r.S || cal.next(l.cand) === cal.next(r.S)); // 真正決定開始時間的引線
         r.dur = d; r.pct = t.pct || 0; r.w = d; r.wp = d * r.pct;

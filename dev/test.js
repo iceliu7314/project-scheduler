@@ -39,3 +39,16 @@ for(let i=0;i<n;i++){const k='t'+i,x=ends(go({...o,[k]:{...o[k],dur:o[k].dur+.5}
 g=go({a:{},b:{parent:'a'},c:{parent:'a'},d:{parent:'c'},e:{parent:'c'},f:{},h:{parent:'f'}});A.equal(g.r.rows.map(r=>r.id+r.wbs).join(' '),'a1 b1.1 c1.2 d1.2.1 e1.2.2 f2 h2.1');
 console.log('排程測試全部通過');
 {const c=S.calendar({...H,skip:false});A(!c.off(S.toN('2027-01-06'))&&!c.name(S.toN('2027-01-06'))&&c.work(S.toN('2027-01-09')))}
+// 匯入另一個專案
+import('../docs/link.js').then(({copyTasks,uses})=>{
+const src=new Map(Object.entries({s:{name:'s',ord:1},a:{name:'a',ord:1,parent:'s',dur:3,x:{c1:'甲',c2:5}},b:{name:'b',ord:2,parent:'s',dur:2,preds:[p('a')]},m:{name:'m',ord:3,dur:0,preds:[p('b')]},h:{name:'h',ord:4,dur:.5,start:'2027-01-06',pm:true},z:{name:'z',ord:5,src:{p:'R'}}}));
+const sf={...F,skip:false,cols:{c1:{n:'負責人',t:'text'},c2:{n:'數',t:'num'}}},df={...F,start:'2027-03-01',cols:{q:{n:'負責人',t:'text'},r:{n:'數',t:'text'}}};
+const v=(r,i)=>['S','E','ds','de','ms','sp','ep'].map(k=>r.by.get(i)[k]).join();
+let O=S.run(src,sf),L=copyTasks(S,src,sf,df,'K',true),N=S.run(new Map([['K',{name:'K',ord:1}],...L]),df);
+for(const i of src.keys())A.equal(v(N,'K-'+i),v(O,i),i); // 工期型態不同，日期仍相同
+A.equal(N.by.get('K-s').dur,O.by.get('s').dur);A.deepEqual(L.get('K-a').x,{q:'甲'});A.equal(L.get('K-z').via,'R');A(uses(L,'R')&&uses(src,'R')&&!uses(L,'P'));A(!N.cyc);
+// 只匯入一次；以及停止自動更新後：同樣的行事曆，日期不變
+let n=0;const C=copyTasks(S,src,F,df,'K',false,()=>'n'+n++),O2=S.run(src,F),N2=S.run(new Map([['K',{ord:1}],...C]),df);
+for(const r of O2.rows)A.equal([...N2.rows].find(q=>q.t.name===r.t.name).ds,r.ds,r.id);A([...C.values()].every(t=>!t.k&&!t.at&&!t.via));
+const U=new Map([...copyTasks(S,src,F,df,'K',true)].map(([k,t])=>[k,{...t,k:null,at:null,sd:null}])),N3=S.run(new Map([['K',{ord:1}],...U]),df);for(const r of O2.rows)A.equal(N3.by.get('K-'+r.id).ds,r.ds);
+console.log('匯入測試全部通過')});

@@ -15,9 +15,13 @@ const sub = (s, a, b) => { if (s.split(a).length !== 2) throw Error('找不到�
       try { await dl.save({ filename: fn, data: f }); $('pm').textContent = '已下載 ' + fn; } catch (x) { console.error(x); $('pm').textContent = '沒有下載，可以再按一次。'; }`);
   if (!a.includes("use('downloads')")) throw Error('PDF 下載沒有替換到');
   a = sub(a, 'setInterval(check, 300000);\ncheck(true);\n', ''); a = sub(a, "document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });\n", '');
+  // 測試版放一個別人分享的專案，才能試「與我共享」
+  const seed = `{const d=JSON.parse(localStorage.getItem('mockdb4')||'{}'),s='spaces/demo';if(!d[s]){const t=(i,name,ord,parent,dur,preds=[])=>{d[s+'/projects/demop/tasks/'+i]={name,ord,parent,dur,start:null,pct:0,preds:preds.map(id=>({id,type:'FS',lag:0})),x:{}}};
+Object.assign(d,{[s]:{name:'小華（範例）'},[s+'/members/demo']:{role:'admin'},[s+'/people/demo']:{name:'小華（範例）'},[s+'/people/u1']:{name:'測試u1'},[s+'/folders/demof']:{name:'小華的資料夾',at:1},[s+'/folders/demof/members/u1']:{code:'x'},[s+'/projects/demop']:{name:'機房建置（範例）',folder:'demof',by:'demo',at:1,start:'2027-01-04'}});
+t('a','採購',1,null,1);t('b','詢價',1,'a',3);t('c','下單',2,'a',5,['b']);t('e','安裝',2,null,4,['c']);t('g','驗收',3,null,1,['e']);localStorage.setItem('mockdb4',JSON.stringify(d))}}\n`;
   const W = (n, s) => f.writeFileSync(p.join(O, n), s);
-  W('index.html', h); W('app.js', a); W('store.js', f.readFileSync(p.join(R, 'dev/store.mock.js')));
-  for (const n of ['style.css', 'schedule.js', 'export.js']) W(n, rd('docs/' + n));
+  W('index.html', h); W('app.js', a); W('store.js', seed + f.readFileSync(p.join(R, 'dev/store.mock.js'), 'utf8'));
+  for (const n of ['style.css', 'schedule.js', 'export.js', 'link.js']) W(n, rd('docs/' + n));
   const y0 = new Date().getFullYear();
   await Promise.all([y0, y0 + 1, y0 + 2].map(async y => { const r = await fetch(`https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/${y}.json`); if (r.ok) W(`cal-${y}.json`, await r.text()); }));
   console.log(f.readdirSync(O).join(' '));
