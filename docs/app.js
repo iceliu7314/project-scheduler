@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230073859';
-import { toProject } from './msproject.js?v=20261230073859';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261230073859';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261230073859';
-import { copyTasks, span, uses } from './link.js?v=20261230073859';
-import { Store } from './store.js?v=20261230073859';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230080153';
+import { toProject } from './msproject.js?v=20261230080153';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261230080153';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261230080153';
+import { copyTasks, span, uses } from './link.js?v=20261230080153';
+import { Store } from './store.js?v=20261230080153';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -574,21 +574,22 @@ const KIND = { p: ['.xml 檔案', '.xml,.mpp,text/xml,application/xml'], x: ['Ex
 async function pdfLib() { // 用到才下載
   try { const L = await import(PDFJS + 'legacy/build/pdf.min.mjs'); L.GlobalWorkerOptions.workerSrc = PDFJS + 'legacy/build/pdf.worker.min.mjs'; return L; } catch (e) { console.error(e); throw Object.assign(Error('pdf'), { say: '讀取 PDF 的元件載入失敗，請檢查網路後再選一次檔案。' }); }
 }
-function fileDialog(kind) {
+let take = null; // 匯入視窗開著時，接收拖進來的檔案
+function fileDialog(kind, first) {
   const pj = pid, folder = pj ? F.folder : gid, D = db, one = pj ? picked() : [], ok0 = r => !r.t.src && !held(r.t), par0 = one.length === 1 && ok0(R(one[0])) ? one[0] : '';
   if (!folder || cut) return;
   const want = kind; let M = null, B = null, sheets = [], rows = [], map = [], head = false, file = '', named = false, chose = false, wd = null, busy = false, no = 0, gov = {};
   const seg = (n, label, L, v) => `<div class="opt" role="radiogroup" aria-label="${label}">${L.map(([k, l]) => `<label><input type="radio" name="${n}" value="${k}"${k === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
   dialog(`<div class="pdf"><div class="side"><h2>匯入 ${KIND[kind][0]}</h2>
-    <label>選擇檔案<input id="if" type="file" accept="${KIND[kind][1]}"></label>
+    <label class="dz">選擇檔案，或拖曳到這裡<input id="if" type="file" accept="${KIND[kind][1]}"></label>
     ${pj ? `<label>放在這個任務底下<select id="ip"><option value="">（最上層）</option>${sch.rows.filter(ok0).map(r => `<option value="${esc(r.id)}"${r.id === par0 ? ' selected' : ''}>${'\u3000'.repeat(r.lv)}${r.n}. ${esc(r.t.name)}</option>`).join('')}</select></label>` : ''}
     <label>${pj ? '摘要任務名稱' : '新專案名稱'}<input id="in" maxlength="80" autocomplete="off"></label>
     ${pj ? '' : `<div id="i4" hidden><label>專案開始日<input id="is" type="date"></label><h3>工期型態</h3>${seg('iw', '工期型態', [['1', '工作天'], ['0', '日曆天']], '1')}<label class="ck"><input type="checkbox" id="ig" checked>自動查詢政府國定假日</label></div>`}
     <p id="ie" class="bad" role="alert"></p><p id="iq" role="status"></p><div class="act"><button value="x" formnovalidate>取消</button><button class="pri" value="ok" disabled>匯入</button></div></div>
     <div id="iv" tabindex="0" aria-label="預覽"><div id="im"></div><div id="io"></div></div></div>`, () => { if (!busy && B) go(); return false; });
   const dlg = $('dlg'), f = dlg.firstChild, ok = f.querySelector('.act .pri'), here = () => $('iv')?.closest('form') === f && dlg.open, fresh = () => !pj, table = () => kind !== 'p';
-  dlg.classList.add('wide'); dlg.addEventListener('close', () => dlg.classList.remove('wide'), { once: true });
-  const hint = '<p class="mut">選擇檔案後，這裡會顯示預覽。</p>'; $('io').innerHTML = hint;
+  dlg.classList.add('wide'); dlg.addEventListener('close', () => { dlg.classList.remove('wide'); take = null; }, { once: true });
+  const hint = '<p class="mut">選擇檔案或拖曳進來後，這裡會顯示預覽。</p>'; $('io').innerHTML = hint;
   const bad = m => { M = B = null; ok.disabled = true; $('io').innerHTML = ''; $('iq').textContent = ''; $('ie').textContent = m; };
   // 目標專案的設定：加進目前專案就用目前的；新專案用檔案裡的行事曆，Excel 和 PDF 沒有行事曆所以在左邊選
   const target = () => !fresh() ? F : kind === 'p' ? { cols: {}, ...M.F } : { cols: {}, start: $('is').value || M.F.start, skip: f.elements.iw.value === '1', ext: true, hol: [], mk: [], gov: { ...gov, on: $('ig').checked && f.elements.iw.value === '1' } };
@@ -636,7 +637,7 @@ function fileDialog(kind) {
       if (isMpp(b)) return bad(ext === 'mpp' || (kind === 'p' && ext !== 'xls') ? '.mpp 檔不能直接匯入。請用 MS Project 開啟它，按「檔案 → 另存新檔」，類型選「XML 格式 (*.xml)」，再選那個檔案。' : '這是舊版的 .xls，或是有密碼的檔案。請用 Excel 開啟它，另存成沒有密碼的「Excel 活頁簿 (*.xlsx)」，再選那個檔案。');
       // 看內容決定怎麼讀，選錯選單也沒關係
       kind = h.startsWith('PK') ? 'x' : h.includes('%PDF-') ? 'd' : ext === 'csv' || (want === 'x' && ext === 'txt') ? 'x' : 'p'; let L;
-      if (kind === 'p' && !/^\W*</.test(h)) return bad(`這不是${{ p: ' MS Project 的 XML ', x: ' Excel ', d: ' PDF ' }[want]}檔，或檔案已損壞。`);
+      if (kind === 'p' && !/^\W*</.test(h)) { const w = { xml: ' MS Project 的 XML ', xlsx: ' Excel ', xlsm: ' Excel ', xls: ' Excel ', pdf: ' PDF ' }[ext]; return bad(w ? `這不是${w}檔，或檔案已損壞。` : '不能匯入這種檔案，請用 .xml、Excel（.xlsx、.csv）或 PDF。'); }
       if (kind === 'x') L = h.startsWith('PK') ? await readXlsx(b) : readCsv(b);
       if (kind === 'd') { const lib = await pdfLib(); if (stale()) return; L = [{ name: '', rows: await readPdf(lib, b, { cMapUrl: PDFJS + 'cmaps/', cMapPacked: true, isEvalSupported: false }, (k, m) => { if (!stale()) $('iq').textContent = `正在讀取第 ${k} / ${m} 頁…`; }) }]; }
       if (stale()) return; if (kind === 'p') M = readProject(Sched, decode(b)); else if (!L[0]?.rows.length) return bad('這個檔案裡沒有資料。');
@@ -671,8 +672,23 @@ function fileDialog(kind) {
     const lost = fails > n; dlg.close(); if (!P.has(id)) return;
     location.hash = to('p', id); toast(lost ? '有些任務沒有存入。請刪除這個新專案，稍後再匯入一次。' : `已建立「${name}」，匯入 ${B.ids.length} 個任務。`);
   }
-  $('if').focus();
+  take = x => { if (busy) return; const t = new DataTransfer(); t.items.add(x); $('if').files = t.files; load(); };
+  $('if').focus(); if (first) take(first);
 }
+// 從電腦拖檔案進來：匯入視窗開著就放進視窗，否則在專案頁或資料夾頁直接開啟匯入
+let dragT = 0;
+const isFile = e => [...e.dataTransfer?.types || []].includes('Files'), canDrop = () => $('dlg').open ? !!take : !cut && (pid ? !ro && !!F && loaded : !!gid);
+const dropOff = () => { clearTimeout(dragT); document.body.classList.remove('dropin'); };
+addEventListener('dragover', e => {
+  if (!isFile(e)) return; e.preventDefault(); const ok = canDrop(); e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+  clearTimeout(dragT); document.body.classList.toggle('dropin', ok); dragT = setTimeout(dropOff, 250);
+});
+addEventListener('drop', e => {
+  if (!isFile(e)) return; e.preventDefault(); dropOff(); if (!canDrop()) return;
+  const L = [...e.dataTransfer.files], x = L[0]; if (!x) return; if (L.length > 1) toast('一次匯入一個檔案，先讀取第一個。');
+  if (take) return take(x); if (E) endEdit(true); hide();
+  fileDialog(/\.(xlsx|xlsm|xls|csv)$/i.test(x.name) ? 'x' : /\.pdf$/i.test(x.name) ? 'd' : 'p', x);
+});
 
 /* ---------- 表格 ---------- */
 let C = [], rows = [];

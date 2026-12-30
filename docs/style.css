@@ -181,3 +181,6 @@ body.ro .edb{display:none}
 .tip{margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:4px;background:var(--pale);font-size:14px}.tip.bad{background:#fff}.tip ul{margin:6px 0 0;padding-inline-start:20px}.tip summary{cursor:pointer;font-weight:600}
 .side input[type=file]{width:100%;height:auto;padding:8px;font-size:13px}label.ck{display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0 0}
 #i4:has([name=iw][value="0"]:checked) .ck{display:none}
+.dz input[type=file]{border-style:dashed;padding:18px 8px}
+.dropin .dz input[type=file]{background:var(--sel);border:2px solid var(--act)}.dropin dialog.wide{outline:3px dashed var(--act);outline-offset:-6px}
+.dropin:not(:has(dialog[open]))::after{content:'放開即可匯入';position:fixed;inset:8px;z-index:99;display:grid;place-items:center;border:3px dashed var(--act);border-radius:8px;background:rgba(233,246,236,.88);color:var(--deep);font-size:24px;font-weight:600;pointer-events:none}
