@@ -1,6 +1,6 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230012341';
-import { copyTasks, span, uses } from './link.js?v=20261230012341';
-import { Store } from './store.js?v=20261230012341';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230035818';
+import { copyTasks, span, uses } from './link.js?v=20261230035818';
+import { Store } from './store.js?v=20261230035818';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -19,7 +19,7 @@ let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = f
 let undo = [], redo = [], flash = new Set();
 let view = store.get('view', innerWidth < 600 ? 'grid' : 'both'), zoom = store.get('zoom', 'd');
 let widths = store.get('w', {}), closed = new Set();
-const G = { crit: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
+const G = { crit: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, lh: true, lv: true, row: true, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
 const md = n => show(n).slice(5).replace(/^0/, '').replace('/0', '/');
 const when = r => { const a = md(r.ds) + (G.half ? ' ' + r.sp : ''), b = md(r.de) + (G.half ? ' ' + r.ep : ''); return r.ms || a === b ? a : r.ds === r.de ? `${a}–${r.ep}` : `${a} – ${b}`; };
 if (innerWidth < 600 && view === 'both') view = 'grid';
@@ -117,8 +117,15 @@ function commit(ops) {
   undo.push({ ops, un }); if (undo.length > 100) undo.shift(); redo = [];
   const o = ops.length === 1 && ops[0].op === 'up' && ops[0].d.preds?.length ? R(ops[0].id) : null;
   push(ops);
-  const r = o && R(o.id); if (r && r.S === o.S && r.E === o.E) toast(`第 ${r.n} 列的日期沒有變，因為設定的條件已經符合。開始日由${cause(r)}決定。`);
+  const r = o && R(o.id), m = r && late(r); if (m) toast(m); else if (r && r.S === o.S && r.E === o.E) toast(`第 ${r.n} 列的日期沒有變，因為設定的條件已經符合。開始日由${cause(r)}決定。`);
   return true;
+}
+function late(r) { // 前置作業是在下班時發生的里程碑，同時開始卻排到隔天：說明原因
+  for (const l of r.sum || r.t.at ? [] : r.drv || []) {
+    const P = R(l.id), p = l.to === r.id && r.t.preds.find(p => p.id === l.id); if (!p || p.type !== 'SS' || p.lag || !P?.ms || !P.eod || r.ds <= P.ds) continue;
+    return `第 ${P.n} 列是工期 0 天的里程碑，在 ${md(P.ds)} 下班時發生，所以第 ${r.n} 列從 ${md(r.ds)} 開始。要同一天開始，請改成 ${P.n}SS-1。`;
+  }
+  return '';
 }
 function cause(r) { // 開始日是被什麼決定的
   if (r.sum) { const k = r.kids.map(R).reduce((a, b) => b.S < a.S ? b : a); return `最早開始的子任務（第 ${k.n} 列）`; }
@@ -199,6 +206,13 @@ const A = {
     if (!all.length) return toast(sch.rows.some(r => r.t.src) ? '這個專案自己的任務都已經是自動排程；自動更新匯入的子任務，日期跟著來源專案。' : '所有任務都已經是自動排程。');
     dialog(`<h2>整個專案自動排程？</h2><p>${S.size ? '選取的任務沒有固定的開始日。' : ''}這個專案有 ${all.length} 個任務固定了開始日（紅點）。改成自動後，日期由前置作業推算；沒有前置作業的，會從專案開始日 ${esc((F.start || Sched.toS(Sched.today())).replaceAll('-', '/'))} 開始。</p>` + acts('全部自動排程'), () => { if (pj === pid && !ro) go(all); });
   },
+  milenew() { insert(cur && cur.id !== '+' ? cur.id : null, 1, { name: '新里程碑', dur: 0 }); },
+  mile() { // 設為／取消里程碑：和 MS Project 一樣，標記不改工期與日期
+    const all = marks(), l = all.filter(r => !r.sum); if (!need(all)) return;
+    if (!l.length) return toast('摘要任務不能設為里程碑，請選底下的任務。');
+    const off = l.every(r => r.mk), z = l.filter(r => r.ms).length, w = off ? l : l.filter(r => !r.mk);
+    if (commit(w.map(r => ({ op: 'up', id: r.id, d: off ? { mile: null, ...(r.ms ? { dur: 1 } : {}) } : { mile: true } })))) toast(off ? '已取消里程碑。' + (z ? '工期 0 天的已改為 1 天。' : '') : '已設為里程碑，甘特圖在完成日顯示 ◆；工期與日期不變。');
+  },
   up() { move(-1); }, down() { move(1); },
   del() {
     const l = picked(); if (!need(l)) return;
@@ -208,18 +222,19 @@ const A = {
   },
   undo() { undo.length ? stepBack() : toast('沒有可以復原的動作。'); }, redo() { redo.length ? stepOn() : toast('沒有可以重做的動作。'); },
   pdf() { pdfDialog(); },
-  cal() { calDialog(); }, fmt() { fmtDialog(); }, style() { styleDialog(); }, imp() { impDialog(); }, lock() { lockDialog(); },
+  cal() { calDialog(); }, fmt() { showC(); }, color() { cx.hidden ? showC() : hideC(); }, style() { styleDialog(); }, imp() { impDialog(); }, lock() { lockDialog(); },
   today() { if (view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both'); goto(Sched.today()); }
 };
+const marks = () => (sel.size ? [...sel] : cur && cur.id !== '+' ? [cur.id] : []).map(R).filter(Boolean);
 // 在 id 的正上方（-1）或正下方（1）插入空白任務，其他列往下推
-function insert(id, dir) {
+function insert(id, dir, o) {
   if (ro) return;
   const at = id && R(id), nid = uid(), ops = [];
   let par = null, ord;
   if (!at) ord = lastOrd(null);
   else if (dir > 0 && at.sum && !closed.has(id) && !at.t.src) { par = id; ord = ordAfter(id, null, ops); }
   else { par = at.par; const s = sibs(par); ord = ordAfter(par, dir > 0 ? id : s[s.indexOf(id) - 1] ?? null, ops); }
-  ops.push({ op: 'set', id: nid, d: blank('新任務', par, ord) }); if (flt.size) stay.add(nid);
+  ops.push({ op: 'set', id: nid, d: { ...blank('新任務', par, ord), ...o } }); if (flt.size) stay.add(nid);
   if (commit(ops)) { if (view === 'gantt') setView('grid'); pick(nid, 'name'); startEdit(); E?.el.select(); }
 }
 // 把 list 依序搬到 par 底下、排在 before 之前（null 代表最後）；只改位置，不動內容
@@ -268,19 +283,25 @@ function cols(all) { // all：連隱藏的欄位也算
   return [...b.slice(0, 1), ...[...b.slice(1), ...x].sort((a, c) => at(a.k) - at(c.k))].map(c => ({ ...c, w: Math.max(widths[c.k] || c.w, G.half && ['start', 'end'].includes(c.k) ? 148 : 0) }));
 }
 // 把欄位 k 移到第 i 個位置（從編號右邊算起）；順序存在專案裡，所有人看到的一樣
+// 欄位 k 可以移動的位置範圍：鎖定的欄位不能動，其他欄位也不能越過它，才不會把它擠開
+function room(k) {
+  const l = cols().slice(1).map(c => c.k), on = locked(), j = l.indexOf(k); let a = j, b = j;
+  if (j >= 0 && !on.has(k)) { while (a > 0 && !on.has(l[a - 1])) a--; while (b < l.length - 1 && !on.has(l[b + 1])) b++; }
+  return [a, b];
+}
 function moveCol(k, i) {
-  const l = cols().slice(1).map(c => c.k), j = l.indexOf(k); if (j < 0) return;
+  const l = cols().slice(1).map(c => c.k), j = l.indexOf(k), [lo, hi] = room(k); if (j < 0 || i < lo || i > hi) return;
   l.splice(j, 1); l.splice(Math.max(0, i), 0, k);
   const a = cols(true).slice(1).map(c => c.k); a.forEach((q, n) => { if (!l.includes(q)) l.splice(l.indexOf(a[n - 1]) + 1, 0, q); }); // 記住隱藏欄位的位置
   if (l.join() !== a.join()) commit([{ op: 'up', id: '@', d: { ord: l } }]);
 }
 function colDialog(k) {
-  const c = k ? F.cols[k] : { n: '', t: 'text' }, all = cols().slice(1), i = all.findIndex(c => c.x === k);
+  const c = k ? F.cols[k] : { n: '', t: 'text' }, all = cols().slice(1), i = all.findIndex(c => c.x === k), [lo, hi] = k ? room('x-' + k) : [];
   dialog(`<h2>${k ? '編輯欄位' : '新增欄位'}</h2>
     <label>欄位名稱<input id="cn" required maxlength="40" value="${esc(c.n)}" placeholder="例如：負責人"></label>
     <label>類型<select id="ct">${Object.entries(TY).map(([v, n]) => `<option value="${v}"${v === c.t ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
     <label id="cow">選項（用逗號分隔）<input id="co" value="${esc((c.opts || []).join('，'))}" placeholder="未開始，進行中，已完成"></label>` +
-    (k ? `<div class="act"><button value="l" formnovalidate${i ? '' : ' disabled'}>← 左移</button><button value="r" formnovalidate${i < all.length - 1 ? '' : ' disabled'}>右移 →</button><button value="d" formnovalidate class="bad">刪除欄位</button></div>` : '') + acts(k ? '儲存' : '新增'),
+    (k ? `<div class="act"><button value="l" formnovalidate${i > lo ? '' : ' disabled'}>← 左移</button><button value="r" formnovalidate${i < hi ? '' : ' disabled'}>右移 →</button><button value="d" formnovalidate class="bad">刪除欄位</button></div>${locked().has('x-' + k) ? '<p class="mut">這個欄位已鎖定，不能移動。</p>' : ''}` : '') + acts(k ? '儲存' : '新增'),
     a => {
       if (a === 'd') { commit([{ op: 'up', id: '@', d: { cols: { [k]: { gone: true } } } }]); toast('欄位已刪除，可按「復原」救回。'); return; }
       if (a === 'l' || a === 'r') return moveCol('x-' + k, i + (a === 'l' ? -1 : 1));
@@ -332,13 +353,15 @@ function calDialog() {
     <p id="pw" class="mut"></p>
     <div id="pz"><label><input id="pt" type="checkbox"${F.ext !== false ? ' checked' : ''}>遇假日自動延長</label>
     <p id="px" class="mut"></p>
-    <h3>休假日</h3>
+    <h3>國定假日</h3>
     <label><input id="pg" type="checkbox"${gov.on ? ' checked' : ''}>自動查詢政府國定假日</label>
-    <div id="pl" role="status"></div>
-    <label>其他休假日（一行一個日期）<textarea id="ph" rows="3" placeholder="2027/1/1">${esc((F.hol || []).map(d => d.replaceAll('-', '/')).join('\n'))}</textarea></label></div>
+    <div id="pl" role="status"></div></div>
+    <h3>特殊休假日</h3>
+    <label>一行一筆，單日或一段日期<textarea id="ph" rows="3" spellcheck="false" placeholder="116/1/1&#10;116/1/1~116/1/10" aria-describedby="pk">${esc(Sched.fmtHol(F.hol))}</textarea></label>
+    <div id="pk" class="mut" role="status"></div>
     <p id="pr" role="status"></p>
     <div id="pf" hidden><h3>專案擁有者</h3><label>可以改名稱的人；除了管理者，只有他能編輯<select id="fo"></select></label></div><p id="pe" class="bad" role="alert"></p>` + acts('儲存'), () => {
-    const by = $('fo').value, d = read(); if (pj !== pid || ro) return; if (!d) return false;
+    const by = $('fo').value, d = read(); if (pj !== pid || ro) return; if (!d) { $('ph').focus(); return false; }
     if (busy) { $('pe').textContent = '正在查詢國定假日，請稍候。'; return false; }
     if (!same(d, Object.fromEntries(Object.keys(d).map(k => [k, F[k]])))) commit([{ op: 'up', id: '@', d }]);
     if (by && by !== F.by) { const D = db; send('projects/' + pj, () => D.doc('projects/' + pj).update({ by })); }
@@ -350,13 +373,13 @@ function calDialog() {
   let busy = false, state = {};
   const f = $('dlg').firstChild, wk = () => f.elements.wk.value === '1';
   const read = () => {
-    const L = $('ph').value.split(/[\s,，、]+/).filter(Boolean), D = L.map(Sched.parseDate), b = D.indexOf(null);
-    $('pe').textContent = b < 0 ? '' : `看不懂日期「${L[b]}」，請寫成 2027/1/1。`;
-    return b < 0 && $('ps').value ? { start: $('ps').value, skip: wk(), ext: $('pt').checked, hol: [...new Set(D)].sort(), gov: { ...gov, on: $('pg').checked } } : null;
+    const h = Sched.parseHol($('ph').value), pk = $('pk'); pk.className = h.err ? 'bad' : 'mut'; $('pe').textContent = '';
+    pk.innerHTML = h.err ? esc(h.err) : h.list.length ? `<ul>${h.list.map(([a, b]) => `<li>${show(a)}（${WD[Sched.dow(a)]}）${b > a ? ` – ${show(b)}（${WD[Sched.dow(b)]}）` : ''}，${b - a + 1} 天</li>`).join('')}</ul>` : '';
+    return !h.err && $('ps').value ? { start: $('ps').value, skip: wk(), ext: $('pt').checked, hol: h.days, gov: { ...gov, on: $('pg').checked } } : null;
   };
   const tell = () => {
-    $('pw').textContent = wk() ? '週六、週日不算工期。' : '每一天都算工期，包含週六、週日與國定假日（例如 1/1），不會延長。'; $('pz').hidden = !wk();
-    $('px').textContent = $('pt').checked ? '國定假日與下方休假日不算工期，碰到時完成日會往後延。' : '國定假日與下方休假日照算工期，只在甘特圖上標示。';
+    $('pw').textContent = wk() ? '週六、週日不算工期。' : '每一天都算工期，包含週六、週日與國定假日（例如 1/1）；只有下方的特殊休假日不算，碰到時完成日會往後延。'; $('pz').hidden = !wk();
+    $('px').textContent = $('pt').checked ? '國定假日與特殊休假日不算工期，碰到時完成日會往後延。' : '國定假日與特殊休假日照算工期，只在甘特圖上標示。';
     const d = read(), n = d && was !== null ? sum(Sched.run(T, merge(F, d))) : null;
     $('pr').textContent = n === null ? '' : n === was ? `專案完成日：${show(was)}（不變）` : `專案完成日：${show(was)} → ${show(n)}`;
     $('pl').hidden = !$('pg').checked;
@@ -396,22 +419,44 @@ function swatches(name, label, L, v) { // 色塊：預設、常用色、自選
 }
 const swOn = f => { const g = e => { const n = e.target.dataset?.own; if (n) f.elements[n].value = 'own'; }; f.addEventListener('input', g); f.addEventListener('click', g); };
 const swVal = (f, n) => { const v = f.elements[n].value; return v === 'own' ? f.querySelector(`[data-own="${n}"]`).value : v || null; };
-function fmtDialog() { // 選取的任務
-  const pj = pid, base = sel.size ? [...sel] : cur && cur.id !== '+' ? [cur.id] : []; if (!need(base)) return;
-  const own = base.filter(id => T.has(id) && !held(T.get(id))); if (!own.length) return toast('這是自動更新的子任務，字體與顏色也跟著來源專案。');
-  const r = R(own[0]), s = lookOf(r, null), sum = own.some(id => R(id).sum), old = { b: s.b, i: s.i, c: s.c, g: s.g };
-  dialog(`<h2>字體與顏色</h2><p>${own.length > 1 ? `套用到選取的 ${own.length} 個任務` : `「${esc(r.t.name)}」`}</p>
-    <div class="cks"><label><input type="checkbox" id="sb"${s.b ? ' checked' : ''}>粗體</label><label><input type="checkbox" id="si"${s.i ? ' checked' : ''}>斜體</label></div>
-    ${swatches('sc', '文字顏色', INKS, s.c)}${swatches('sg', '甘特圖顏色', r.sum || r.ms ? INKS : BARS, s.g)}
-    ${sum ? '<label class="kid"><input type="checkbox" id="sk">子任務也一起套用</label>' : ''}` + acts('套用', '<button value="z" formnovalidate>恢復預設</button>'), (a, f) => {
-    if (pj !== pid || ro) return;
-    const S = new Set(own.filter(id => T.has(id))), walk = id => { S.add(id); R(id).kids.forEach(walk); }; if ($('sk')?.checked) [...S].forEach(walk);
-    const now = { b: $('sb').checked, i: $('si').checked, c: swVal(f, 'sc'), g: swVal(f, 'sg') }, many = S.size > 1;
-    let d = {}; if (a === 'z') d = { b: null, i: null, c: null, g: null }; else for (const k in now) if (now[k] !== old[k] || many && $('sk')?.checked && k !== 'b' && now[k]) d[k] = now[k]; // 只套用改過的項目
-    if (Object.keys(d).length) commit([...S].filter(id => T.has(id) && !held(T.get(id))).map(id => ({ op: 'up', id, d: { st: d } })));
-  });
-  swOn($('dlg').firstChild);
+/* 顏色工具框：開著就能繼續點選其他任務，按下去立刻套用到選取的任務 */
+const cx = $('cx'); let cxHtml = '', cxKids = false;
+const hideC = () => { cx.hidden = true; cxHtml = ''; $('clr').setAttribute('aria-expanded', 'false'); };
+const mine = () => marks().filter(r => !held(r.t)); // 可以改的；自動更新的子任務跟著來源專案
+function showC() {
+  cx.hidden = false; $('clr').setAttribute('aria-expanded', 'true'); drawC();
+  const q = $('clr').getBoundingClientRect();
+  cx.style.left = Math.max(8, Math.min(q.left, innerWidth - cx.offsetWidth - 8)) + 'px'; cx.style.top = Math.max(8, Math.min(q.bottom + 4, innerHeight - cx.offsetHeight - 8)) + 'px';
 }
+function drawC() {
+  if (cx.hidden) return; if (ro) return hideC();
+  const all = marks(), l = mine(), r = l[0], s = r ? lookOf(r, null) : {}, off = r ? '' : ' disabled';
+  const row = (k, label, L, v) => `<h3>${label}</h3><div class="sws" role="group" aria-label="${label}"><button type="button" class="df" data-k="${k}" data-v="" aria-pressed="${!v}"${off}>預設</button>${L.map(([n, c]) => `<button type="button" class="sw" data-k="${k}" data-v="${c}" title="${n}色" aria-label="${n}色" aria-pressed="${v === c}" style="background:${c}"${off}></button>`).join('')}<label class="pk${v && !L.some(c => c[1] === v) ? ' on' : ''}" title="自選顏色">自選<input type="color" data-k="${k}" aria-label="自選${label}" value="${v || L[0][1]}"${off}></label></div>`;
+  const html = `<div class="ct"><b>${l.length > 1 ? `已選 ${l.length} 個任務` : r ? esc(r.t.name) : all.length ? '自動更新的子任務' : '請先點選任務'}</b><button type="button" data-k="x" aria-label="關閉">✕</button></div>${!r && all.length ? '<p class="mut">字體與顏色跟著來源專案，不能在這裡改。</p>' : ''}
+    <div class="bi"><button type="button" data-k="b" aria-pressed="${!!s.b}"${off}><b>粗體</b></button><button type="button" data-k="i" aria-pressed="${!!s.i}"${off}><i>斜體</i></button></div>
+    ${row('c', '文字顏色', INKS, s.c)}${row('g', '甘特圖顏色', r && (r.sum || r.mk) ? INKS : BARS, s.g)}
+    ${l.some(r => r.sum) ? `<label class="kid"><input type="checkbox" data-k="kids"${cxKids ? ' checked' : ''}>子任務也一起套用</label>` : ''}
+    <div class="ft"><button type="button" data-k="z"${off}>恢復預設</button><button type="button" data-k="all">整個專案…</button></div>`;
+  if (html === cxHtml) return; // 內容沒變就不重畫，選色視窗才不會被關掉
+  const a = document.activeElement, key = cx.contains(a) ? `[data-k="${a.dataset.k}"]${a.dataset.v != null ? `[data-v="${a.dataset.v}"]` : ''}` : '';
+  cxHtml = html; cx.innerHTML = html; if (key) cx.querySelector(key)?.focus();
+}
+function tint(d) {
+  const S = new Set(mine().map(r => r.id)), walk = id => { S.add(id); R(id).kids.forEach(walk); };
+  if (cxKids) [...S].forEach(walk);
+  if (need([...S])) commit([...S].filter(id => !held(T.get(id))).map(id => ({ op: 'up', id, d: { st: d } })));
+}
+cx.onclick = e => {
+  const b = e.target.closest('button'), k = b?.dataset.k; if (!k) return;
+  if (k === 'x') { hideC(); return focusCell(); }
+  if (k === 'all') { hideC(); return styleDialog(); }
+  if (E) endEdit(true);
+  if (k === 'z') tint({ b: null, i: null, c: null, g: null }); else tint({ [k]: k === 'b' || k === 'i' ? b.getAttribute('aria-pressed') !== 'true' : b.dataset.v || null });
+  if (e.detail) focusCell(); // 用滑鼠按的，焦點回到表格，方向鍵與 Ctrl+Z 才能繼續用
+};
+cx.onchange = e => { const k = e.target.dataset.k; if (k === 'kids') { cxKids = e.target.checked; cxHtml = ''; } else if (k) { if (E) endEdit(true); tint({ [k]: e.target.value }); } };
+cx.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); hideC(); focusCell(); } };
+addEventListener('pointerdown', e => { if (!cx.hidden && !cx.contains(e.target) && !e.target.closest('#gb,#cb,#clr,#undo,#redo,#menu')) hideC(); }, true);
 function styleDialog() { // 整個專案
   const pj = pid, s = F.style || {}, bar = lookOf({ t: {} }, s).g, sum = lookOf({ t: {}, sum: true }, s).g;
   dialog(`<h2>整體字體與顏色</h2><p class="mut">套用到整個專案，所有成員看到的都一樣，匯出 PDF 也會套用。</p>
@@ -559,22 +604,23 @@ function paint() {
   $('split').style.setProperty('--cf', fontOf(F.style) || 'inherit'); $('split').style.setProperty('--cs', sizeOf(F.style) + 'px'); $('split').style.setProperty('--gs', sizeOf(F.style) - 1 + 'px');
   $('wkd').textContent = '工期型態：' + (F.skip !== false ? '工作天' : '日曆天');
   $('gh').style = tpl + (ro ? '' : ' 92px');
-  $('gh').innerHTML = C.map((c, i) => `<div class="k-${c.k}" data-c="${c.k}" title="${esc(c.n)}${ro || i < 1 ? '' : '（拖曳可移動欄位）'}">${c.x && !ro ? `<button class="cn" data-col="${esc(c.x)}">${esc(c.n)}</button>` : `<span class="cn">${esc(c.n)}</span>`}${i ? `<button class="fb${flt.has(c.k) ? ' has' : ''}" data-flt="${esc(c.k)}" aria-label="篩選「${esc(c.n)}」" title="篩選">${FI}</button>` : ''}<i></i></div>`).join('') + (ro ? '' : '<div><button data-col="">＋ 欄位</button></div>');
+  const lkd = locked(); $('gb').classList.toggle('nlh', !G.lh); $('gb').classList.toggle('nlv', !G.lv);
+  $('gh').innerHTML = C.map((c, i) => `<div class="k-${c.k}" data-c="${c.k}" title="${esc(c.n)}${ro || i < 1 ? '' : lkd.has(c.k) ? '（已鎖定，不能拖動）' : '（拖曳可移動欄位）'}">${c.x && !ro ? `<button class="cn" data-col="${esc(c.x)}">${esc(c.n)}</button>` : `<span class="cn">${esc(c.n)}</span>`}${i ? `<button class="fb${flt.has(c.k) ? ' has' : ''}" data-flt="${esc(c.k)}" aria-label="篩選「${esc(c.n)}」" title="篩選">${FI}</button>` : ''}<i></i></div>`).join('') + (ro ? '' : '<div><button data-col="">＋ 欄位</button></div>');
   $('gb').innerHTML = rows.map(r => [r, lookOf(r, F.style)]).map(([r, K]) => `<div class="r${K.own ? K.b ? ' fb1' : ' fb0' : ''}${K.i ? ' fi' : ''}${K.c ? ' fc' : ''}${r.sum ? ' sum' : ''}${held(r.t) ? ' syn' : ''}${sel.has(r.id) ? ' on' : ''}${flash.has(r.id) ? ' fl' : ''}${flt.size && !hits.has(r.id) && !stay.has(r.id) ? ' ctx' : ''}" data-id="${esc(r.id)}" style="${tpl}${K.c ? `;--tc:${K.c}` : ''}">` + C.map(c => {
     const s = text(r, c), is = cur?.id === r.id && cur.col === c.k ? ' cur' : '';
     const auto = r.sum && ['dur', 'start', 'end', 'pct'].includes(c.k) ? ' auto' : '';
     const pin = c.k === 'start' && !r.sum && !r.t.at && r.t.start ? ' pin' : '';
     let h = `<span>${esc(s)}</span>`;
-    if (c.k === 'name') h = `<b class="sp" style="width:${r.lv * 18}px"></b>` + (r.sum ? `<button class="tg" tabindex="-1" aria-expanded="${!closed.has(r.id)}" aria-label="展開或收合">${closed.has(r.id) ? '▶' : '▼'}</button>` : '<b class="sp"></b>') + h + (r.t.src ? `<em class="src" title="自動更新，來源專案：${esc(srcOf(r.t.src)?.p.name || r.t.src.n)}">⟳</em>` : '');
+    if (c.k === 'name') h = `<b class="sp" style="width:${r.lv * 18}px"></b>` + (r.sum ? `<button class="tg" tabindex="-1" aria-expanded="${!closed.has(r.id)}" aria-label="展開或收合">${closed.has(r.id) ? '▶' : '▼'}</button>` : r.mk ? '<b class="sp ml" role="img" aria-label="里程碑" title="里程碑">◆</b>' : '<b class="sp"></b>') + h + (r.t.src ? `<em class="src" title="自動更新，來源專案：${esc(srcOf(r.t.src)?.p.name || r.t.src.n)}">⟳</em>` : '');
     if (G.half && !ro && !r.sum && (c.k === 'start' || c.k === 'end')) h = `<span>${show(c.k === 'start' ? r.ds : r.de)}</span><button class="hf" tabindex="-1" title="切換上午／下午">${c.k === 'start' ? r.sp : r.ep}</button>`;
     if (c.t === 'check') h = `<span>${r.t.x?.[c.x] ? '☑' : '☐'}</span>`;
     if (c.k === 'n' && !ro) h = `<b class="grip"></b>${h}<button class="ins" tabindex="-1" aria-label="在第 ${r.n} 列下方插入任務" title="在下方插入任務">＋</button>`;
-    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || ['num', 'pct'].includes(c.t) ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${c.k === 'n' ? (ro ? '' : '拖曳可移動；按右鍵可插入') : pin ? '固定開始日；清空可恢復自動排程' : c.k === 'start' ? `開始日由${cause(r)}決定` : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
+    return `<div class="c k-${c.k}${['dur', 'pct'].includes(c.k) || ['num', 'pct'].includes(c.t) ? ' num' : ''}${is}${auto}${pin}" data-c="${c.k}" title="${c.k === 'n' ? (ro ? '' : '拖曳可移動；按右鍵可插入') : pin ? '固定開始日；清空可恢復自動排程' : c.k === 'start' ? late(r) || `開始日由${cause(r)}決定` : c.t === 'check' ? '' : esc(s)}">${h}</div>`;
   }).join('') + '</div>').join('') + (ro ? '' : `<div class="r ghost" data-id="+" style="${tpl}">` + C.map(c => `<div class="c k-${c.k}${cur?.id === '+' && c.k === 'name' ? ' cur' : ''}" data-c="${c.k}">${c.k === 'name' ? '<span>＋ 輸入新任務名稱</span>' : ''}</div>`).join('') + '</div>');
   flash.clear();
   $('empty').hidden = !loaded || T.size > 0 || ro;
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
-  lock(); place(); gantt();
+  lock(); place(); gantt(); drawC();
 }
 // 鎖定的欄位在左右捲動時留在左邊；設定記在自己的瀏覽器，每個專案分開。表格太窄時，放不下的先不鎖，留空間看其他欄位
 let LK = {};
@@ -582,15 +628,15 @@ const locked = () => new Set(store.get('lock:' + pid, ['name']));
 function lock() {
   const on = locked(), max = $('gs').clientWidth - 100; let x = C[0].w, last = 'n'; LK = { n: 0 };
   for (const c of C.slice(1)) if (on.has(c.k) && x + c.w <= max) { LK[c.k] = x; x += c.w; last = c.k; }
-  const s = Object.entries(LK).map(([k, l]) => `#gh .k-${k}{position:sticky;left:${l}px;z-index:3}#gb .k-${k}{position:sticky;left:${l}px;z-index:2}`).join('') + `#gh .k-${last},#gb .k-${last}{border-right-color:var(--mut)}`;
+  const s = [...on].map(k => `#gh .k-${k}{cursor:default}`).join('') + Object.entries(LK).map(([k, l]) => `#gh .k-${k}{position:sticky;left:${l}px;z-index:3}#gb .k-${k}{position:sticky;left:${l}px;z-index:2}`).join('') + `#gh .k-${last},#gb .k-${last}{border-right-color:var(--mut)}`;
   if ($('lks').textContent !== s) $('lks').textContent = s;
 }
 function lockDialog() {
   const on = locked();
-  dialog(`<h2>鎖定欄位</h2><p>左右捲動表格時，勾選的欄位會固定在左邊。「#」一律鎖定。</p><div class="cks">${C.slice(1).map(c => `<label><input type="checkbox" value="${esc(c.k)}"${on.has(c.k) ? ' checked' : ''}>${esc(c.n)}</label>`).join('')}</div>` + acts('儲存'), (a, f) => {
+  dialog(`<h2>鎖定欄位</h2><p>左右捲動表格時，勾選的欄位會固定在左邊，而且不能拖動位置，其他欄位也不能移到它的另一側。「#」一律鎖定。</p><div class="cks">${C.slice(1).map(c => `<label><input type="checkbox" value="${esc(c.k)}"${on.has(c.k) ? ' checked' : ''}>${esc(c.n)}</label>`).join('')}</div>` + acts('儲存'), (a, f) => {
     for (const b of f.querySelectorAll('.cks input')) b.checked ? on.add(b.value) : on.delete(b.value);
     store.set('lock:' + pid, [...on]); if (view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
-    paint(); const no = C.filter(c => on.has(c.k) && !(c.k in LK)).map(c => `「${c.n}」`);
+    paint(); hideF(); const no = C.filter(c => on.has(c.k) && !(c.k in LK)).map(c => `「${c.n}」`);
     if (no.length) toast(`表格目前不夠寬，${no.join('、')}暫時沒有鎖定；把表格拉寬後會自動鎖上。`);
   });
 }
@@ -794,6 +840,25 @@ $('gb').addEventListener('pointerdown', e => {
     if (T.has(id)) { sel = keep; pick(id, 'name', true); } else draw();
   });
 });
+/* 在列上按住左鍵拖曳：一次選多列（編號欄是搬移任務） */
+$('gb').addEventListener('pointerdown', e => {
+  const id = e.target.closest('.r')?.dataset.id, col = e.target.closest('.c')?.dataset.c;
+  if (!id || id === '+' || !col || col === 'n' || e.button || e.pointerType !== 'mouse' || e.shiftKey || e.ctrlKey || e.metaKey || e.target.closest('button')) return;
+  const gs = $('gs'); let on = false, last = e, tick = 0;
+  const aim = () => {
+    const a = rows.findIndex(r => r.id === id), k = Math.max(0, Math.min(rows.length - 1, Math.floor((last.clientY - $('gb').getBoundingClientRect().top) / RH)));
+    if (a < 0 || (!on && k === a)) return;
+    if (!on) { if (E) { endEdit(true); C = cols(); rows = visible(); } on = true; cur = { id, col }; anchor = id; place(); tick = setInterval(() => { const b = gs.getBoundingClientRect(), d = last.clientY < b.top + HH + 12 ? -14 : last.clientY > b.bottom - 24 ? 14 : 0; if (d) { gs.scrollTop += d; aim(); } }, 40); }
+    sel = new Set(rows.slice(Math.min(a, k), Math.max(a, k) + 1).map(r => r.id));
+    for (const n of $('gb').children) n.classList.toggle('on', sel.has(n.dataset.id));
+  };
+  track(e, m => { last = m; aim(); }, () => {
+    clearInterval(tick); if (!on) return;
+    skip = true; setTimeout(() => { skip = false; });
+    for (const k of sel) if (!T.has(k)) sel.delete(k);
+    T.has(id) ? pick(id, col, true) : draw();
+  });
+});
 let skip = false; // 放開拖曳後的那一下 click 不算點選
 const after = (to, live) => { const s = sibs(to.par); return s.slice(s.indexOf(to.before)).find(k => !live.includes(k)) ?? null; };
 $('gb').addEventListener('click', e => { if (skip) e.stopImmediatePropagation(); }, true);
@@ -802,24 +867,25 @@ $('gb').addEventListener('click', e => { if (skip) e.stopImmediatePropagation();
 const menu = $('menu'); let from = null;
 const hide = () => { menu.hidden = true; from?.setAttribute('aria-expanded', 'false'); from = null; };
 const MENUS = {
-  edit: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], ['wrap', '把選取的包成摘要任務'], null, ['up', '上移'], ['down', '下移'], null, ['link', '依序連結選取的任務'], ['unlink', '移除前置作業'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']],
+  edit: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], ['wrap', '把選取的包成摘要任務'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], null, ['link', '依序連結選取的任務'], ['unlink', '移除前置作業'], null, ['del', '刪除任務']],
   proj: [['cal', '行事曆與工期'], ['imp', '匯入子任務'], ['style', '整體字體與顏色']],
-  gantt: [['g-crit', '要徑線'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線']],
-  grid: [['g-wbs', 'WBS 碼欄位'], ['g-pct', '進度欄位'], null, ['lock', '鎖定欄位']],
-  row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']]
+  gantt: [['g-crit', '要徑線'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
+  grid: [['g-wbs', 'WBS 碼欄位'], ['g-pct', '進度欄位'], null, ['g-lh', '橫格線'], ['g-lv', '直格線'], null, ['lock', '鎖定欄位']],
+  row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']]
 };
 function popup(name, x, y, btn) {
-  menu.innerHTML = MENUS[name].map(m => m ? `<button ${m[0].startsWith('g-') ? `role="menuitemcheckbox" aria-checked="${G[m[0].slice(2)]}"` : 'role="menuitem"'} data-m="${m[0]}">${m[1]}${m[2] ? `<kbd>${m[2]}</kbd>` : ''}</button>` : '<hr>').join('');
+  const ml = marks().filter(r => !r.sum), un = ml.length && ml.every(r => r.mk);
+  menu.innerHTML = MENUS[name].map(m => m ? `<button ${m[0].startsWith('g-') ? `role="menuitemcheckbox" aria-checked="${G[m[0].slice(2)]}"` : 'role="menuitem"'} data-m="${m[0]}">${m[0] === 'mile' && un ? '取消里程碑' : m[1]}${m[2] ? `<kbd>${m[2]}</kbd>` : ''}</button>` : '<hr>').join('');
   menu.hidden = false; from = btn || null; from?.setAttribute('aria-expanded', 'true');
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
   menu.querySelector('button').focus({ preventScroll: true });
 }
 function setG(k) { // 甘特圖顯示選項：記在自己的瀏覽器
   G[k] = !G[k]; store.set('gopt', G); menu.querySelector(`[data-m="g-${k}"]`)?.setAttribute('aria-checked', G[k]);
-  const col = k === 'pct' || k === 'wbs';
+  const col = k === 'pct' || k === 'wbs', line = k === 'lh' || k === 'lv';
   if (col && !G[k]) { flt.delete(k); if (cur?.col === k) cur.col = 'name'; }
-  if (col && G[k] && view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
-  if (G[k] && !col && k !== 'half' && view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both');
+  if ((col || line) && view === 'gantt' && (line || G[k])) setView(innerWidth < 600 ? 'grid' : 'both');
+  if (!col && !line && (G[k] || k === 'row') && k !== 'half' && view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both');
   setZoom(zoom); paint();
 }
 A.above = () => cur && cur.id !== '+' ? insert(cur.id, -1) : A.add();
@@ -848,10 +914,10 @@ $('gh').addEventListener('click', e => {
 $('gh').addEventListener('pointerdown', e => { // 拖曳欄位標題換位置
   const k = e.target.closest('[data-c]')?.dataset.c;
   if (!k || ro || e.button || e.pointerType === 'touch' || e.target.closest('i,[data-flt]') || C.findIndex(c => c.k === k) < 1) return;
-  const x0 = e.clientX, gs = $('gs'), bar = $('cdrop'); let on = false, to = -1, last = e, tick = 0;
+  const x0 = e.clientX, gs = $('gs'), bar = $('cdrop'), [lo, hi] = room(k), fixed = locked().has(k); let on = false, to = -1, last = e, tick = 0;
   const aim = () => {
     const x = last.clientX - $('gb').getBoundingClientRect().left; let a = C.slice(0, 1).reduce((s, c) => s + c.w, 0); to = 0;
-    for (const c of C.slice(1)) { if (x < a + c.w / 2) break; a += c.w; to++; }
+    for (const c of C.slice(1)) { if (to > hi || (to >= lo && x < a + c.w / 2)) break; a += c.w; to++; }
     bar.hidden = false; bar.style.left = a - 2 + 'px';
   };
   const stop = () => { clearInterval(tick); bar.hidden = true; document.body.classList.remove('dragc'); $('gh').querySelector('.lift')?.classList.remove('lift'); drag = null; dirty = false; removeEventListener('keydown', esc2, true); };
@@ -860,6 +926,7 @@ $('gh').addEventListener('pointerdown', e => { // 拖曳欄位標題換位置
     last = m;
     if (!on) {
       if (Math.abs(m.clientX - x0) < 5) return;
+      if (fixed) { on = true; return toast(`「${cdef(k).n}」已鎖定，不能拖動。要移動請先到「表格顯示 → 鎖定欄位」取消勾選。`); }
       if (E) { endEdit(true); C = cols(); rows = visible(); }
       on = true; drag = { col: k }; hideF(); document.body.classList.add('dragc'); addEventListener('keydown', esc2, true);
       [...$('gh').children].find(n => n.dataset.c === k)?.classList.add('lift');
@@ -880,14 +947,14 @@ const hideF = () => { fx.hidden = true; fkey = null; };
 function filterBox(k, btn) {
   if (fkey === k) return hideF();
   if (E) endEdit(true); hide();
-  const c = cdef(k), f = flt.get(k) || {}, date = c.t === 'date', num = ['num', 'pct'].includes(c.t) || k === 'dur' || k === 'pct', i = C.findIndex(x => x.k === k); fkey = k;
+  const c = cdef(k), f = flt.get(k) || {}, date = c.t === 'date', num = ['num', 'pct'].includes(c.t) || k === 'dur' || k === 'pct', i = C.findIndex(x => x.k === k), [lo, hi] = room(k); fkey = k;
   const vals = date || num || ['name', 'preds', 'wbs'].includes(k) ? [] : [...new Set(sch.rows.map(r => fval(r, c)))].sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b, 'zh-Hant')).slice(0, 300);
   const rng = v => v == null ? '' : date ? Sched.toS(v) : v, ty = date ? 'date' : 'number';
   fx.setAttribute('aria-label', `篩選「${c.n}」`);
   fx.innerHTML = `<b>${esc(c.n)}</b>` + (date || num ? `<label>${date ? '從' : '最小'}<input data-f="lo" type="${ty}" step="any" value="${rng(f.lo)}"></label><label>${date ? '到' : '最大'}<input data-f="hi" type="${ty}" step="any" value="${rng(f.hi)}"></label>`
     : c.t === 'check' ? '' : `<label>${k === 'wbs' ? 'WBS 碼（連同下層，例如 1.2）' : '包含文字'}<input data-f="q" value="${esc(f.q || '')}" autocomplete="off"></label>`)
     + (vals.length ? `<div class="vals">${vals.map(v => `<label><input type="checkbox" value="${esc(v)}"${!f.vals || f.vals.has(v) ? ' checked' : ''}>${esc(v)}</label>`).join('')}</div>` : '')
-    + `<div class="fa"><button data-f="off">清除</button>${ro || i < 1 ? '' : `<button data-f="l"${i > 1 ? '' : ' disabled'}>← 左移欄位</button><button data-f="r"${i < C.length - 1 ? '' : ' disabled'}>右移欄位 →</button>`}</div>`;
+    + `<div class="fa"><button data-f="off">清除</button>${ro || i < 1 ? '' : `<button data-f="l"${i - 1 > lo ? '' : ' disabled'}>← 左移欄位</button><button data-f="r"${i - 1 < hi ? '' : ' disabled'}>右移欄位 →</button>`}</div>`;
   fx.hidden = false; const q = btn.getBoundingClientRect();
   fx.style.left = Math.max(8, Math.min(q.left - 8, innerWidth - fx.offsetWidth - 8)) + 'px'; fx.style.top = Math.max(8, Math.min(q.bottom + 8, innerHeight - fx.offsetHeight - 8)) + 'px';
   fx.querySelector('input')?.focus();
@@ -925,7 +992,7 @@ let org = Sched.today() - 14, end = org + 60, px = 28, once = false;
 const X = n => (n - org) * px;
 const goto = n => { $('cs').scrollLeft = X(n) - $('cs').clientWidth / 4; };
 // x：日期換算位置，u：一天的寬度，k：縮放（匯出 PDF 時用）
-const box = (r, x = X, u = px, k = 1) => r.ms ? { a: x(r.ds) + u / 2 - 8 * k, b: x(r.ds) + u / 2 + 8 * k, c: x(r.ds) + u / 2 } : { a: x(r.x0), b: Math.max(x(r.x0) + 4 * k, x(r.x1)), c: x(r.x0) + 6 * k };
+const box = (r, x = X, u = px, k = 1) => r.mk ? { a: x(r.de) + u / 2 - 8 * k, b: x(r.de) + u / 2 + 8 * k, c: x(r.de) + u / 2 } : { a: x(r.x0), b: Math.max(x(r.x0) + 4 * k, x(r.x1)), c: x(r.x0) + 6 * k };
 const tag = r => r.t.name + (G.time ? '　' + when(r) : '');
 function wire(p, s, ty, y1, y2, rh = RH, k = 1) {
   const x1 = ty[0] === 'F' ? p.b : p.a, x2 = ty[1] === 'F' ? s.b : s.a, dn = y2 > y1, mid = y2 + (dn ? -rh / 2 : rh / 2);
@@ -970,13 +1037,13 @@ function gantt() {
   rows.forEach((r, i) => {
     const b = box(r), y = i * RH, w = b.b - b.a, s = sel.has(r.id), K = lookOf(r, F.style);
     if (s) bg += `<rect class="hl" y="${y}" width="${W}" height="${RH - 1}"/>`;
-    bg += `<path class="g" d="M0 ${y + RH - .5}H${W}" stroke-opacity=".6"/>`;
+    if (G.row) bg += `<path class="g" d="M0 ${y + RH - .5}H${W}" stroke-opacity=".6"/>`;
     const hot = crit?.on.has(r.id), tip = `<title>${esc(r.t.name)}${hot ? '（要徑）' : ''}\n${show(r.ds)}${G.half ? r.sp : ''} – ${show(r.de)}${G.half ? r.ep : ''}，${r.dur} 天，${r.pct}%</title>`;
     const paint = (p, c) => c && !hot ? ` style="${p}:${c}"` : '';
     const shape = r.sum ? `<path${paint('fill', K.g)} d="M${b.a} ${y + 11}H${b.b}V${y + 24}L${b.b - Math.min(6, w / 2)} ${y + 18}H${b.a + Math.min(6, w / 2)}L${b.a} ${y + 24}Z"/>`
-      : r.ms ? `<path${paint('fill', K.g)} d="M${b.c} ${y + 9}l9 9l-9 9l-9-9Z"/>`
+      : r.mk ? `<path${paint('fill', K.g)} d="M${b.c} ${y + 9}l9 9l-9 9l-9-9Z"/>`
       : `<rect class="bg"${paint('fill', K.g)} x="${b.a}" y="${y + 8}" width="${w}" height="20" rx="2"/><rect class="pg"${paint('fill', K.dk)} x="${b.a}" y="${y + 8}" width="${w * r.pct / 100}" height="20" rx="2"/>${G.hol ? cal.runs(r.x0, r.x1, n => !cal.work(n)).filter(([a, z]) => (z - a) * px > 5).map(([a, z]) => `<rect class="gp" x="${X(a)}" y="${y + 8}" width="${(z - a) * px}" height="20"/><path class="gd"${paint('stroke', K.dk)} d="M${X(a)} ${y + 18}H${X(z)}"/>`).join('') : ''}<rect class="rz" x="${b.b - 6}" y="${y + 6}" width="9" height="24"/>`;
-    bars += `<g class="b${r.sum ? ' s' : r.ms ? ' m' : ''}${s ? ' sel' : ''}${hot ? ' crit' : ''}" data-id="${esc(r.id)}">${tip}${shape}<circle class="lk" cx="${b.b + 9}" cy="${y + 18}" r="5"/><text style="${K.c ? `fill:${K.c};` : ''}${K.own && K.b ? 'font-weight:600;' : ''}${K.i ? 'font-style:italic' : ''}" x="${b.b + 20}" y="${y + 23}">${esc(tag(r))}</text></g>`;
+    bars += `<g class="b${r.sum ? ' s' : r.mk ? ' m' : ''}${s ? ' sel' : ''}${hot ? ' crit' : ''}" data-id="${esc(r.id)}">${tip}${shape}<circle class="lk" cx="${b.b + 9}" cy="${y + 18}" r="5"/><text style="${K.c ? `fill:${K.c};` : ''}${K.own && K.b ? 'font-weight:600;' : ''}${K.i ? 'font-style:italic' : ''}" x="${b.b + 20}" y="${y + 23}">${esc(tag(r))}</text></g>`;
     for (const l of r.t.preds || []) if (at.has(l.id)) {
       const j = at.get(l.id), d = wire(box(rows[j]), b, l.type || 'FS', Yc(j), Yc(i));
       wires += `<path class="wh" data-f="${esc(l.id)}" data-t="${esc(r.id)}" d="${d}"><title>${esc(rows[j].t.name)} → ${esc(r.t.name)}，點一下編輯</title></path><path class="w${crit?.links.has(l.id + '>' + r.id) ? ' crit' : ''}" d="${d}" marker-end="url(#mk${crit?.links.has(l.id + '>' + r.id) ? 'c' : ''})"/>`;
@@ -1027,14 +1094,15 @@ function pdfDialog() {
   const d = {
     style: F.style, title: name, sub: `${folders.get(F.folder)?.name || ''}　${range}　進度 ${w ? Math.round(top.reduce((a, r) => a + r.wp, 0) / w) : 0}%`, date: show(Sched.today()), today: Sched.today(),
     rows: list, cols: all, cal, box, wire, when, crit: sch.rows.length ? Sched.critical(sch) : null,
-    text: (r, c) => c.t === 'check' ? (r.t.x?.[c.x] ? '✓' : '') : c.k === 'preds' ? Sched.fmtPreds(r.t, by) : String(text(r, c))
+    text: (r, c) => c.t === 'check' ? (r.t.x?.[c.x] ? '✓' : '') : c.k === 'preds' ? Sched.fmtPreds(r.t, by) : (c.k === 'name' && r.mk && !r.sum ? '◆ ' : '') + String(text(r, c))
   };
-  const o = { mode: view, paper: store.get('paper', 'A4'), portrait: false, keys: new Set(), crit: G.crit, time: G.time, hol: G.hol, now: G.now };
+  const o = { mode: view, paper: store.get('paper', 'A4'), portrait: false, keys: new Set(), crit: G.crit, time: G.time, hol: G.hol, now: G.now, lh: G.lh, lv: G.lv, row: G.row };
   const radio = (n, L, v) => `<div class="opt" role="radiogroup" aria-label="${n}">${L.map(([k, l]) => `<label><input type="radio" name="${n}" value="${k}"${k === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
   dialog(`<div class="pdf"><div class="side"><h2>匯出 PDF</h2><h3>內容</h3>${radio('內容', [['grid', '表格'], ['both', '表格＋甘特圖'], ['gantt', '甘特圖']], o.mode)}
     <h3>紙張</h3>${radio('紙張', [['A4', 'A4'], ['A3', 'A3']], o.paper)}${radio('方向', [['l', '橫向'], ['p', '直向']], 'l')}
     <div id="pc"><h3>表格欄位</h3><div class="cks">${all.map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></div>
-    <div id="pq"><h3>甘特圖標示</h3><div class="cks">${[['crit', '要徑線'], ['time', '時間'], ['hol', '假日線'], ['now', '本日線']].map(([k, n]) => `<label><input type="checkbox" data-g="${k}"${o[k] ? ' checked' : ''}>${n}</label>`).join('')}</div></div>
+    <h3>表格格線</h3><div class="cks">${[['lh', '橫格線'], ['lv', '直格線']].map(([k, n]) => `<label><input type="checkbox" data-g="${k}"${o[k] ? ' checked' : ''}>${n}</label>`).join('')}</div>
+    <div id="pq"><h3>甘特圖標示</h3><div class="cks">${[['crit', '要徑線'], ['time', '時間'], ['hol', '假日線'], ['now', '本日線'], ['row', '每列分隔線']].map(([k, n]) => `<label><input type="checkbox" data-g="${k}"${o[k] ? ' checked' : ''}>${n}</label>`).join('')}</div></div>
     ${flt.size ? '<p class="mut">目前有篩選，只印出符合條件的任務。</p>' : list.length < sch.rows.length ? '<p class="mut">收合起來的子任務不會印出。</p>' : ''}
     <p id="pm" role="status"></p><div class="act"><button value="x" formnovalidate>關閉</button><button class="pri" value="ok">下載 PDF</button></div></div>
     <div id="pv" tabindex="0" aria-label="預覽"></div></div>`, () => { if (!busy) save(); return false; });
@@ -1190,7 +1258,7 @@ function route() {
     if (E) endEdit(true);
     if (rolling) rollup();
     for (const k of [...subs.keys()]) unsub(k);
-    off?.(); off = null; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null; flt.clear(); stay.clear(); hideF(); hide();
+    off?.(); off = null; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null; flt.clear(); stay.clear(); hideF(); hideC(); hide();
     use(w); pid = id; closed = new Set(store.get('c:' + id, []));
   }
   if (!m) { // 總覽不必等所有資料到齊

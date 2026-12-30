@@ -5,6 +5,7 @@ const p=(id,type='FS',lag=0)=>({id,type,lag});
 let g=go({a:{dur:5},b:{dur:3,preds:[p('a')]},c:{dur:0,preds:[p('a')]},d:{dur:1,preds:[p('c')]},e:{dur:2,preds:[p('a','FS',1)]},f:{dur:2,preds:[p('a','SS',1)]},h:{dur:2,preds:[p('a','FF')]},i:{dur:2,preds:[p('a','FS',-2)]}});
 A.equal(g('a'),'01-04 01-08 5');A.equal(g('b'),'01-11 01-13 3');A.equal(g('c'),'01-08 01-08 0');A.equal(g('d'),'01-11 01-11 1');
 A.equal(g('e'),'01-12 01-13 2');A.equal(g('f'),'01-05 01-06 2');A.equal(g('h'),'01-07 01-08 2');A.equal(g('i'),'01-07 01-08 2');
+g=go({a:{dur:4,mile:true},b:{dur:1,preds:[p('a','SS')]},c:{dur:0},s:{},t:{parent:'s',mile:true,dur:1}});A.equal(g('a'),'01-04 01-07 4');A.equal(g('b'),'01-04 01-04 1');A(g.r.by.get('a').mk&&g.r.by.get('c').mk&&!g.r.by.get('b').mk&&!g.r.by.get('s').mk);
 // 摘要：彙總、摘要的前置會推動子任務、加權進度
 g=go({x:{dur:2},s:{preds:[p('x')]},s1:{parent:'s',dur:1,pct:100},s2:{parent:'s',dur:3,pct:0,preds:[p('s1')]},z:{dur:1,preds:[p('s')]}});
 A.equal(g('s'),'01-06 01-11 4');A.equal(g.r.by.get('s').pct,25);A.equal(g('z'),'01-12 01-12 1');A(!g.r.cyc);
@@ -26,7 +27,7 @@ A.deepEqual(S.parseWhen('2027/1/5 下午'),{s:'2027-01-05',pm:true});A.deepEqual
 // 工作天／日曆天 × 遇假日延長；1/6（三）放假、1/9（六）補班
 const H={...F,gov:{on:true,y2027:['2027-01-06 測試假日','+2027-01-09']}};
 A.equal(go({a:{dur:5}},H)('a'),'01-04 01-09 5');A.equal(go({a:{dur:5}},{...H,ext:false})('a'),'01-04 01-08 5');
-A.equal(go({a:{dur:7}},{...H,skip:false,hol:['2027-01-07']})('a'),'01-04 01-10 7');A.equal(go({a:{dur:7}},{...H,skip:false,ext:false})('a'),'01-04 01-10 7');
+A.equal(go({a:{dur:7}},{...H,skip:false,hol:['2027-01-07']})('a'),'01-04 01-11 7');A.equal(go({a:{dur:7}},{...H,skip:false,ext:false})('a'),'01-04 01-10 7');
 A.equal(go({a:{dur:5}},{...H,gov:{...H.gov,on:false}})('a'),'01-04 01-08 5');A.equal(go({a:{dur:5}},{...F,gov:null,ext:null,hol:null})('a'),'01-04 01-08 5');
 A.deepEqual(S.calendar(H).runs(S.toN('2027-01-04'),S.toN('2027-01-12'),S.calendar(H).off).map(q=>q.map(S.toS)),[['2027-01-06','2027-01-07'],['2027-01-10','2027-01-11']]);
 // 要徑：與逐一延後每個任務的結果比對
@@ -38,6 +39,10 @@ for(let i=0;i<n;i++){const k='t'+i,x=ends(go({...o,[k]:{...o[k],dur:o[k].dur+.5}
 // WBS 碼
 g=go({a:{},b:{parent:'a'},c:{parent:'a'},d:{parent:'c'},e:{parent:'c'},f:{},h:{parent:'f'}});A.equal(g.r.rows.map(r=>r.id+r.wbs).join(' '),'a1 b1.1 c1.2 d1.2.1 e1.2.2 f2 h2.1');
 console.log('排程測試全部通過');
+{const P=S.parseHol,ok=t=>P(t).days,h=ok('116/1/1~116/1/10');A.equal(h.length,10);A.equal(h[0]+h[9],'2027-01-012027-01-10');A.equal(S.fmtHol(h),'116/1/1~116/1/10');
+A.deepEqual(ok('１１６／１／１ ～ 116/1/2\r\n\n2027/1/2\n116/2/28'),['2027-01-01','2027-01-02','2027-02-28']);A.equal(S.fmtHol(['2027-02-28','2027-01-01']),'116/1/1\n116/2/28');A.deepEqual(ok(''),[]);A.equal(ok('117/2/29').length,1);
+for(const t of ['1/1','16/1/1','116/1/1-116/1/10','116/2/29','116/13/1','116/1/10~116/1/1','116/1/1~','~116/1/1','116/1/1~1/10','116/1/1~116/1/2~116/1/3','116/1/1,116/1/2','116/1/1~119/1/1','abc','20270101'])A(P(t).err,t);
+A(P('116/1/1\n116/2/30').err.startsWith('第 2 行'));A.equal(go({a:{dur:7}},{...H,skip:false,ext:false,hol:ok('116/1/5~116/1/14')})('a'),'01-04 01-20 7')}
 {const c=S.calendar({...H,skip:false});A(!c.off(S.toN('2027-01-06'))&&!c.name(S.toN('2027-01-06'))&&c.work(S.toN('2027-01-09')))}
 // 匯入另一個專案
 import('../docs/link.js').then(({copyTasks,uses})=>{

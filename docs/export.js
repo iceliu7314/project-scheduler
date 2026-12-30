@@ -10,7 +10,7 @@ const hex = v => /^#[0-9a-f]{6}$/i.test(v) ? v : null; // 資料可能是別人�
 const dark = c => '#' + [1, 3, 5].map(i => Math.round(parseInt(c.slice(i, i + 2), 16) * .52).toString(16).padStart(2, '0')).join('');
 // 一個任務的樣式：任務自己的設定優先，其次是整個專案的
 export function lookOf(r, s) {
-  const t = r.t.st || {}, g = hex(t.g) || hex(r.sum || r.ms ? s?.sum : s?.bar);
+  const t = r.t.st || {}, g = hex(t.g) || hex(r.sum || r.mk ? s?.sum : s?.bar);
   return { b: t.b ?? r.sum, own: typeof t.b === 'boolean', i: t.i === true, c: hex(t.c), g, dk: g && dark(g) };
 }
 const PAPER = { A4: [297, 210], A3: [420, 297] }; // mm，橫向
@@ -83,16 +83,17 @@ export function makePages(d, o) {
       if (gantt) {
         const b = box(r), bw = b.b - b.a, my = y + rh / 2, h = rh * .5, red = hot && hot.on.has(r.id), name = tag(r), lb = { ...st, bold: K.own && K.b, halo: true }, lw = wide(name, fs, lb.bold);
         s += r.sum ? `<path d="M${b.a} ${my - h * .4}H${b.b}V${my + h * .5}L${b.b - Math.min(4, bw / 2)} ${my}H${b.a + Math.min(4, bw / 2)}L${b.a} ${my + h * .5}Z" fill="${K.g || C.deep}"/>`
-          : r.ms ? `<path d="M${b.c} ${my - 8 * g}l${8 * g} ${8 * g}l${-8 * g} ${8 * g}l${-8 * g} ${-8 * g}Z" fill="${red ? C.crit : K.g || C.deep}"/>`
+          : r.mk ? `<path d="M${b.c} ${my - 8 * g}l${8 * g} ${8 * g}l${-8 * g} ${8 * g}l${-8 * g} ${-8 * g}Z" fill="${red ? C.crit : K.g || C.deep}"/>`
           : `<rect x="${b.a}" y="${my - h / 2}" width="${bw}" height="${h}" rx="1.5" fill="${red ? C.critbg : K.g || C.bar}"/><rect x="${b.a}" y="${my - h / 2}" width="${bw * r.pct / 100}" height="${h}" rx="1.5" fill="${red ? C.crit : K.dk || C.fill}"/>` + (o.hol ? d.cal.runs(r.x0, r.x1, q => !d.cal.work(q)).filter(([a, z]) => (z - a) * u > 4).map(([a, z]) => `<rect x="${X(a)}" y="${my - h / 2}" width="${(z - a) * u}" height="${h}" fill="${C.off}"/><path d="M${X(a)} ${my}H${X(z)}" stroke="${red ? C.crit : K.dk || C.fill}" stroke-width="1.2" stroke-dasharray="2.5 2"/>`).join('') : '');
         const lx = b.b + 10;
         if (o.time || !keys.has('name') || lx + lw < W) s += lx + lw < W ? txt(lx, base, name, fs, lb) : b.a - 10 - lw > gx ? txt(b.a - 10, base, name, fs, { ...lb, anchor: 'end' }) : txt(lx, base, cut(name, W - lx, fs, lb.bold), fs, lb);
       }
-      s += `<path d="M0 ${y + rh}H${W}" stroke="${C.line}" stroke-width=".6"/>`;
+      const l0 = o.lh === false ? TW : 0, l1 = gantt ? (o.row === false ? TW : W) : l0 ? 0 : W; // 表格與甘特圖的橫線分開設定
+      if (l1 > l0) s += `<path d="M${l0} ${y + rh}H${l1}" stroke="${C.line}" stroke-width=".6"/>`;
     });
     if (!d.rows.length) s += txt(5, 20, '這個專案還沒有任務。', 11, { fill: C.mut });
     s += '</g>'; x = 0;
-    for (const c of w) { x += c; s += `<path d="M${x} 0V${hh + H}" stroke="${C.line}" stroke-width=".6"/>`; }
+    for (const [i, c] of w.entries()) { x += c; s += `<path d="M${x} 0V${o.lv === false && !(gantt && i === w.length - 1) ? hh : hh + H}" stroke="${C.line}" stroke-width=".6"/>`; }
     s += `<rect width="${W}" height="${hh + H}" fill="none" stroke="${C.mut}" stroke-width=".7"/></g>` + txt(W, PH - 2 * M, `${p + 1} / ${n}`, 10, { fill: C.mut, anchor: 'end' });
     out.push({ mw, mh, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}" font-family='${FONT}'><defs>${[['a', C.wire], ['ac', C.crit]].map(([i, c]) => `<marker id="${i}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${c}"/></marker>`).join('')}</defs><rect width="100%" height="100%" fill="#fff"/><g transform="translate(${M} ${M})">${s}</g></svg>` });
   }

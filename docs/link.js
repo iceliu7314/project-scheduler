@@ -12,6 +12,7 @@ export function copyTasks(S, T, f, dst, cid, live, uid) {
       start: r.sum ? null : fix ? S.toS(r.ds) : t.start || (f.start && (dst.start || S.toS(S.today())) > f.start ? f.start : null), pm: r.sum ? null : fix ? r.sp === '下午' || null : t.pm || null,
       preds: sch.cyc ? [] : preds.map(p => ({ id: ids.get(p.id), type: p.type || 'FS', lag: p.lag || 0 })) };
     if (t.st) d.st = t.st;
+    if (t.mile) d.mile = true;
     if (live) { d.k = cid; if (r.sum) d.sd = r.dur; else d.at = { s: r.S, e: r.E, eod: !!r.eod }; const v = t.src?.p || t.via; if (v) d.via = v; }
     out.set(ids.get(r.id), d);
   }
