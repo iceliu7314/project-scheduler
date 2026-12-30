@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230072033';
-import { toProject } from './msproject.js?v=20261230072033';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261230072033';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261230072033';
-import { copyTasks, span, uses } from './link.js?v=20261230072033';
-import { Store } from './store.js?v=20261230072033';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230073859';
+import { toProject } from './msproject.js?v=20261230073859';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261230073859';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261230073859';
+import { copyTasks, span, uses } from './link.js?v=20261230073859';
+import { Store } from './store.js?v=20261230073859';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');

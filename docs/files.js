@@ -1,6 +1,6 @@
 // 把 Excel、CSV、PDF 檔案讀成表格（每格都是文字）。檔案只在瀏覽器裡讀，不會上傳。
 // 結果 rows：[[文字…]…]，rows.no 是每一列在檔案裡的列號，用來告訴使用者哪一列有問題
-import { parseXml, kids, kid, readTable, tidy, roleOf, day, days, fail } from './import.js?v=20261230072033';
+import { parseXml, kids, kid, readTable, tidy, roleOf, day, days, fail } from './import.js?v=20261230073859';
 
 const MAXROW = 5000;
 
