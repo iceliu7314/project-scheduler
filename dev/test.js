@@ -6,6 +6,8 @@ let g=go({a:{dur:5},b:{dur:3,preds:[p('a')]},c:{dur:0,preds:[p('a')]},d:{dur:1,p
 A.equal(g('a'),'01-04 01-08 5');A.equal(g('b'),'01-11 01-13 3');A.equal(g('c'),'01-08 01-08 0');A.equal(g('d'),'01-11 01-11 1');
 A.equal(g('e'),'01-12 01-13 2');A.equal(g('f'),'01-05 01-06 2');A.equal(g('h'),'01-07 01-08 2');A.equal(g('i'),'01-07 01-08 2');
 g=go({a:{dur:4,mile:true},b:{dur:1,preds:[p('a','SS')]},c:{dur:0},s:{},t:{parent:'s',mile:true,dur:1}});A.equal(g('a'),'01-04 01-07 4');A.equal(g('b'),'01-04 01-04 1');A(g.r.by.get('a').mk&&g.r.by.get('c').mk&&!g.r.by.get('b').mk&&!g.r.by.get('s').mk);
+// 0 天里程碑接延隔：往後延隔算前一天收工，往前算當天開工（與 MS Project 實測相同）
+g=go({a:{dur:4},b:{dur:0,preds:[p('a','SS',2)]},c:{dur:1,preds:[p('b')]},d:{dur:0,preds:[p('a','FS',-1)]},e:{dur:0,preds:[p('a','SS')]}});A.equal(g('b'),'01-05 01-05 0');A.equal(g('c'),'01-06 01-06 1');A.equal(g('d'),'01-07 01-07 0');A.equal(g('e'),'01-04 01-04 0');
 // 摘要：彙總、摘要的前置會推動子任務、加權進度
 g=go({x:{dur:2},s:{preds:[p('x')]},s1:{parent:'s',dur:1,pct:100},s2:{parent:'s',dur:3,pct:0,preds:[p('s1')]},z:{dur:1,preds:[p('s')]}});
 A.equal(g('s'),'01-06 01-11 4');A.equal(g.r.by.get('s').pct,25);A.equal(g('z'),'01-12 01-12 1');A(!g.r.cyc);
@@ -57,3 +59,30 @@ let n=0;const C=copyTasks(S,src,F,df,'K',false,()=>'n'+n++),O2=S.run(src,F),N2=S
 for(const r of O2.rows)A.equal([...N2.rows].find(q=>q.t.name===r.t.name).ds,r.ds,r.id);A([...C.values()].every(t=>!t.k&&!t.at&&!t.via));
 const U=new Map([...copyTasks(S,src,F,df,'K',true)].map(([k,t])=>[k,{...t,k:null,at:null,sd:null}])),N3=S.run(new Map([['K',{ord:1}],...U]),df);for(const r of O2.rows)A.equal(N3.by.get('K-'+r.id).ds,r.ds);
 console.log('匯入測試全部通過')});
+import('../docs/msproject.js').then(({toProject})=>{
+const f={...H,name:'測<試>'},r=S.run(new Map(Object.entries({a:{name:'A&B',ord:1,dur:1.5,pct:50},s:{name:'S',ord:2,preds:[p('a','FF')]},b:{name:'b',ord:1,parent:'s',dur:2,x:{k:'值'}},m:{name:'m',ord:3,dur:0,preds:[p('b','SS',-.5)]},z:{name:'z',ord:4,dur:1,start:'2027-01-08',pm:true}})),f),x=toProject(S,r,f,[{n:'欄',get:r=>r.t.x?.k}]),T=x.split('<Task>').slice(1),has=(s,...l)=>l.forEach(q=>A(s.includes(q),q));
+has(x,'<Name>標準</Name>','<Title>測&#60;試&#62;</Title>','<FromDate>2027-01-06T00:00:00</FromDate><ToDate>2027-01-06T23:59:00</ToDate>','<DayWorking>1</DayWorking><WorkingTimes>');
+has(T[0],'A&#38;B','<Duration>PT12H0M0S</Duration>','<ActualDuration>PT6H0M0S</ActualDuration><RemainingDuration>PT6H0M0S</RemainingDuration>','<Finish>2027-01-05T12:00:00</Finish>');
+A(!T[1].includes('PredecessorLink'));has(T[1],'<Summary>1</Summary>');has(T[2],'<OutlineLevel>2</OutlineLevel>','<FieldID>188743731</FieldID><Value>值</Value>','<ConstraintType>4</ConstraintType>');
+has(T[3],'<Milestone>1</Milestone>','<PredecessorUID>3</PredecessorUID><Type>3</Type><CrossProject>0</CrossProject><LinkLag>-2400</LinkLag>');has(T[4],'<ConstraintDate>2027-01-08T13:00:00</ConstraintDate>');
+console.log('MS Project 匯出測試全部通過')}).catch(e=>{console.error(e);process.exit(1)});
+Promise.all([import('../docs/import.js'),import('../docs/msproject.js')]).then(([I,{toProject}])=>{
+let u=0;const uid=()=>'k'+(++u),F0={start:'2027-01-04',skip:true,hol:['2027-01-20'],mk:['2027-01-09'],name:'往返'},sig=r=>r.rows.map(q=>[q.t.name,q.lv,q.S,q.E,q.dur,q.pct,q.mk].join()).join('|');
+// 匯出再匯入，排程要完全一樣
+const o={a:{name:'A & <b>',dur:3,pct:50},s:{name:'S',preds:[p('a','SS',2)]},b:{name:'b',parent:'s',dur:2.5},c:{name:'c',parent:'s',dur:4,preds:[p('b','FF',1)],mile:true},m:{name:'m',dur:0,preds:[p('s')]},z:{name:'z',dur:1,start:'2027-01-19',pm:true,x:{k:'值'}}};
+const T=new Map(Object.entries(o).map(([k,v],i)=>[k,{ord:i,...v}])),r=S.run(T,F0),M=I.readProject(S,toProject(S,r,F0,[{n:'欄',get:r=>r.t.x?.k}])),B=I.build(S,M,M.F,{uid});
+A.equal(sig(B.r),sig(r));A.deepEqual(M.F.hol,F0.hol);A.deepEqual(M.F.mk,F0.mk);A.equal(B.diff.length,0);A.equal(B.pins,0);A.equal(Object.values(B.cols)[0].n,'欄');
+A.throws(()=>I.readProject(S,'<Project><Tasks>'));A.throws(()=>I.readProject(S,'<a></a>'));A(I.isMpp(new Uint8Array([0xd0,0xcf,0x11,0xe0]).buffer));
+// 六天工作制：週六列成補班日
+const six=I.readProject(S,'<Project><StartDate>2027-01-04T08:00:00</StartDate><CalendarUID>1</CalendarUID><Calendars><Calendar><UID>1</UID><WeekDays><WeekDay><DayType>7</DayType><DayWorking>1</DayWorking></WeekDay></WeekDays></Calendar></Calendars><Tasks><Task><UID>1</UID><Name>x</Name><OutlineLevel>1</OutlineLevel><Start>2027-01-04T08:00:00</Start><Finish>2027-01-11T17:00:00</Finish><Duration>PT56H0M0S</Duration></Task></Tasks></Project>');
+A(six.F.mk.includes('2027-01-09')&&!six.F.mk.includes('2027-01-10'));A.equal(I.build(S,six,six.F,{uid}).diff.length,0);
+// Excel
+const X=(t,f={skip:true})=>{const R=I.readTable(t),g=I.guess(R),M=I.tableModel(S,R,g.map,g.head,f,2027);return{g,M,B:I.build(S,M,{...M.F,...f},{uid})}},D=r=>S.toS(r.ds)+'~'+S.toS(r.de)+' '+r.dur;
+let x=X('識別碼\t任務名稱\t工期\t開始時間\t完成時間\t前置任務\t完成百分比\n1\t準備\t5 工作日\t2027/1/4 上午 08:00\t2027/1/8 下午 05:00\t\t50%\n5\t"多行\n名"\t1 週\t2027年1月13日\t2027/1/19\t1FS+2 工作日\t0%');
+A.deepEqual(x.g.map,['id','name','dur','start','end','preds','pct']);A.deepEqual(x.B.r.rows.map(D),['2027-01-04~2027-01-08 5','2027-01-13~2027-01-19 5']);A.equal(x.B.pins+x.B.diff.length+x.M.bad.length,0);A.equal(x.B.r.rows[1].t.name,'多行 名');
+x=X('WBS碼\t工項名稱\t開始\t完成\t金額\n1\t一\t\t\t1,000\n1.1\t甲\t116/1/4\t116/1/6\t200\n1.2\t乙\t116/1/7\t116/1/12\t\n2\t丙\t116/2/30\t\t5');
+A.deepEqual(x.B.r.rows.map(r=>r.lv+D(r)),['02027-01-04~2027-01-12 7','12027-01-04~2027-01-06 3','12027-01-07~2027-01-12 4','02027-01-04~2027-01-04 1']);A.equal(x.M.bad.length,1);A.deepEqual(x.M.cols,[{n:'金額',t:'num'}]);
+x=X('整地\t3\t1/5\n　挖土\t2\t1/5\n收尾\t2\t1/11');A.deepEqual(x.g.map,['name','dur','start']);A.equal(x.B.r.rows[1].lv,1);
+x=X('編號\t名稱\t工期\t前置作業\n1\ta\t2\t2\n2\tb\t2\t1');A(!x.B.r.cyc&&x.B.notes.length);
+{let t='名稱\t工期\t開始\t前置作業';for(let i=0;i<1000;i++)t+=`\nt${i}\t2\t${S.toS(S.toN('2027-01-04')+i*7)}\t${i||''}`;const t0=Date.now(),{B}=X(t);A.equal(B.diff.length,0);A.equal(B.pins,999);A(Date.now()-t0<8000)}
+console.log('檔案匯入測試全部通過')}).catch(e=>{console.error(e);process.exit(1)});

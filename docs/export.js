@@ -1,4 +1,4 @@
-// PDF 匯出：每一頁先畫成 SVG（預覽看到的就是它），再以 200 dpi 無失真放進 PDF。
+// PDF 與列印：每一頁先畫成 SVG（預覽看到的就是它），再以 200 dpi 無失真放進 PDF。
 const FONT0 = '"Microsoft JhengHei","PingFang TC","Noto Sans TC","Noto Sans CJK TC",sans-serif';
 const C = { ink: '#14261a', mut: '#4c6554', head: '#e9f6ec', line: '#cfe3d4', bar: '#a8dcb6', fill: '#2a7a4b', deep: '#1f5a38', off: '#f1f7f2', now: '#c8431a', wire: '#3d5646', crit: '#cf2e2e', critbg: '#f2b5ae', gap: '#8fa898' };
 let FONT = FONT0;
@@ -68,7 +68,7 @@ export function makePages(d, o) {
   const wires = !gantt ? '' : d.rows.flatMap((r, i) => (r.t.preds || []).filter(l => at.has(l.id)).map(l => [l, hot && hot.links.has(l.id + '>' + r.id)]).map(([l, c]) => `<path d="${d.wire(box(d.rows[at.get(l.id)]), box(r), l.type || 'FS', mid(at.get(l.id)), mid(i), rh, g)}" fill="none" stroke="${c ? C.crit : C.wire}" stroke-width="${c ? 1.4 : .9}" marker-end="url(#a${c ? 'c' : ''})"/>`)).join('');
   for (let p = 0; p < n; p++) {
     const part = d.rows.slice(p * per, (p + 1) * per), H = part.length * rh, y0 = p * per * rh;
-    let s = txt(0, 17, cut(d.title, W * .7, 18, true), 18, { bold: true }) + txt(0, 35, cut(d.sub, W * .7, 11), 11, { fill: C.mut }) + txt(W, 17, d.date, 11, { fill: C.mut, anchor: 'end' });
+    let s = txt(0, 17, cut(d.title, W * .7, 18, true), 18, { bold: true }) + txt(0, 35, cut(d.sub + (o.head === false ? '' : d.prog || ''), W * .7, 11), 11, { fill: C.mut }) + txt(W, 17, d.date, 11, { fill: C.mut, anchor: 'end' });
     s += `<g transform="translate(0 ${TOP})"><rect width="${W}" height="${hh}" fill="${C.head}"/>`;
     let x = 0;
     cols.forEach((c, i) => { s += txt(x + 5, hh / 2 + fs * .36, cut(c.n, w[i] - 8, fs, true), fs, { bold: true }); x += w[i]; });

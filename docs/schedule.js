@@ -7,13 +7,14 @@ const Sched = (() => {
   const today = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
   const dow = n => (((n + 4) % 7) + 7) % 7;
 
-  // f.skip：工作天（週末不算工期）；false 是日曆天，每一天都算，只扣掉 f.hol。f.ext：工作天遇國定假日與休假日自動延長；f.hol：自訂休假日
+  // f.skip：工作天（週末不算工期）；false 是日曆天，每一天都算，只扣掉 f.hol。f.ext：工作天遇國定假日與休假日自動延長；f.hol：自訂休假日；f.mk：自訂補班日（只在工作天有用）
   // f.gov：{ on, y2027: ['2027-01-01 開國紀念日', '+2027-02-20'] }，「+」是補班日
   function calendar(f) {
     const wk = f.skip !== false, ext = !wk || f.ext !== false, names = new Map(), extra = new Set();
     if (wk && f.gov?.on) for (const [k, l] of Object.entries(f.gov)) if (/^y\d{4}$/.test(k) && Array.isArray(l)) for (const d of l)
       d[0] === '+' ? extra.add(toN(d.slice(1, 11))) : names.set(toN(d.slice(0, 10)), d.slice(11) || '國定假日');
     for (const d of f.hol || []) if (!names.has(toN(d))) names.set(toN(d), '休假日');
+    if (wk) for (const d of f.mk || []) { extra.add(toN(d)); names.delete(toN(d)); } // f.mk：自訂補班日，假日也照常上班
     const work = n => { n = Math.floor(n); return !(ext && names.has(n)) && (!wk || extra.has(n) || (dow(n) !== 0 && dow(n) !== 6)); };
     const next = n => { while (!work(n)) n = Math.floor(n) + 1; return n; };
     const add = (b, k) => {
@@ -105,7 +106,9 @@ const Sched = (() => {
           const base = cal.add(fin ? P.E : P.S, l.lag || 0);
           const cand = ty[1] === 'S' ? base : cal.add(base, -d);
           L.push({ id: l.id, to: a.id, fin, cand });
-          if (cand > b) { b = cand; eod = P.ms ? P.eod : fin; }
+          // 0 天里程碑落在前一天收工還是當天開工，和 MS Project 一樣：往後延隔算收工，往前算開工，沒有延隔就跟著前置
+          const end = l.lag > 0 || (!l.lag && (P.ms ? P.eod : fin));
+          if (cand > b) { b = cand; eod = end; } else if (cand === b && !end) eod = false;
         }
         if (t.at) { // 自動更新的子任務：直接用來源專案算好的時刻
           const { s: S, e: E, eod } = t.at, n = eod ? Math.ceil(S) - 1 : Math.floor(S);

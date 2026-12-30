@@ -10,10 +10,11 @@ const sub = (s, a, b) => { if (s.split(a).length !== 2) throw Error('找不到�
   // 成品頁不能連外，國定假日改讀一起放上去的檔案；下載要透過 Claude
   a = sub(a, 'https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/${y}.json', 'cal-${y}.json');
   a = sub(a, 'if (r.status === 404) return null;', 'if (r.status === 404 || !/json/.test(r.headers.get("content-type"))) return null;');
-  a = a.replace(/const a = document\.createElement\('a'\), u = URL\.createObjectURL\(f\);\n\s*a\.href = u; a\.download = (.+?); a\.click\(\); setTimeout\(.+?60000\);\n(\s*)\$\('pm'\)\.textContent = `已下載 \$\{a\.download\}`;/, (m, n) => `const dl = await window.claude?.use('downloads'), fn = ${n};
-      if (!dl) throw Error('no downloads');
-      try { await dl.save({ filename: fn, data: f }); $('pm').textContent = '已下載 ' + fn; } catch (x) { console.error(x); $('pm').textContent = '沒有下載，可以再按一次。'; }`);
-  if (!a.includes("use('downloads')")) throw Error('PDF 下載沒有替換到');
+  a = a.replace(/async function saveFile\(f, name\) \{\n[\s\S]*?\n\}\n/, () => `async function saveFile(f, name) {
+  const dl = await window.claude?.use('downloads'), x = name.endsWith('.xml'); if (!dl) return '這裡無法下載，請到正式網站試。';
+  try { await dl.save({ filename: x ? name + '.txt' : name, data: f }); return x ? '已下載。測試版只能存成 .txt，請把檔名最後的 .txt 刪掉再用 Project 開啟；正式網站會直接是 .xml。' : '已下載 ' + name; } catch (e) { console.error(e); return '沒有下載，可以再按一次。'; }
+}\n`);
+  if (!a.includes("use('downloads')")) throw Error('下載沒有替換到');
   a = sub(a, 'setInterval(check, 300000);\ncheck(true);\n', ''); a = sub(a, "document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });\n", '');
   // 測試版放一個別人分享的專案，才能試「與我共享」
   const seed = `{const d=JSON.parse(localStorage.getItem('mockdb4')||'{}'),s='spaces/demo';if(!d[s]){const t=(i,name,ord,parent,dur,preds=[])=>{d[s+'/projects/demop/tasks/'+i]={name,ord,parent,dur,start:null,pct:0,preds:preds.map(id=>({id,type:'FS',lag:0})),x:{}}};
@@ -21,7 +22,7 @@ Object.assign(d,{[s]:{name:'小華（範例）'},[s+'/members/demo']:{role:'admi
 t('a','採購',1,null,1);t('b','詢價',1,'a',3);t('c','下單',2,'a',5,['b']);t('e','安裝',2,null,4,['c']);t('g','驗收',3,null,1,['e']);localStorage.setItem('mockdb4',JSON.stringify(d))}}\n`;
   const W = (n, s) => f.writeFileSync(p.join(O, n), s);
   W('index.html', h); W('app.js', a); W('store.js', seed + f.readFileSync(p.join(R, 'dev/store.mock.js'), 'utf8'));
-  for (const n of ['style.css', 'schedule.js', 'export.js', 'link.js']) W(n, rd('docs/' + n));
+  for (const n of ['style.css', 'schedule.js', 'export.js', 'link.js', 'msproject.js', 'import.js']) W(n, rd('docs/' + n));
   const y0 = new Date().getFullYear();
   await Promise.all([y0, y0 + 1, y0 + 2].map(async y => { const r = await fetch(`https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/${y}.json`); if (r.ok) W(`cal-${y}.json`, await r.text()); }));
   console.log(f.readdirSync(O).join(' '));
