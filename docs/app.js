@@ -1,8 +1,8 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230065325';
-import { toProject } from './msproject.js?v=20261230065325';
-import { readProject, readTable, tableModel, guess, build, decode, isMpp, ROLES } from './import.js?v=20261230065325';
-import { copyTasks, span, uses } from './link.js?v=20261230065325';
-import { Store } from './store.js?v=20261230065325';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230065548';
+import { toProject } from './msproject.js?v=20261230065548';
+import { readProject, readTable, tableModel, guess, build, decode, isMpp, ROLES } from './import.js?v=20261230065548';
+import { copyTasks, span, uses } from './link.js?v=20261230065548';
+import { Store } from './store.js?v=20261230065548';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -1395,7 +1395,7 @@ function route() {
   if (!m) { // 總覽不必等所有資料到齊
     gid = null; $('nimp').hidden = true; ro = cut; document.body.classList.toggle('ro', ro);
     $('home').hidden = false; $('proj').hidden = true; for (const k of ['back', 'share', 'own', 'wkd']) $(k).hidden = true; nameable(false);
-    $('nf').hidden = cut || !spaces.has(me); $('title').textContent = '專案總覽'; $('nflabel').textContent = '建立資料夾'; $('nfname').placeholder = '例如：行銷部';
+    $('nf').hidden = cut || !spaces.has(me); $('title').textContent = '專案進度管理系統'; $('nflabel').textContent = '建立資料夾'; $('nfname').placeholder = '例如：行銷部';
     document.body.classList.add('over'); status(cut ? '未同步' : ''); return home();
   }
   document.body.classList.remove('over');
@@ -1509,7 +1509,7 @@ async function share(f) {
     <div class="act"><button type="button" id="sn">換一組</button><span class="gap"></span><button value="x">關閉</button><button type="button" class="pri" id="sy">複製網址與邀請碼</button></div>`, () => {});
   const renew = async () => { code = await A.code(f, true); if ($('sc')) $('sc').textContent = code; };
   $('sn').onclick = async () => { $('sn').disabled = true; try { await renew(); toast('已換新的邀請碼，舊的立即失效。'); } catch { toast('沒有更換，請再試一次。'); } if ($('sn')) $('sn').disabled = false; };
-  $('sy').onclick = async () => { try { await navigator.clipboard.writeText(`專案管理總覽：${location.origin + location.pathname}\n資料夾「${name}」今天的邀請碼：${code}`); toast('已複製，可以貼給對方。'); } catch { toast('瀏覽器不允許複製，請手動選取邀請碼。'); } };
+  $('sy').onclick = async () => { try { await navigator.clipboard.writeText(`專案進度管理系統：${location.origin + location.pathname}\n資料夾「${name}」今天的邀請碼：${code}`); toast('已複製，可以貼給對方。'); } catch { toast('瀏覽器不允許複製，請手動選取邀請碼。'); } };
   confirmKick(async id => { await A.kick(f, id); try { await renew(); toast('已移除，今天的邀請碼也已更換。'); } catch { toast('已移除，但邀請碼沒有更換，請按「換一組」。'); } });
 }
 // 按兩次才會移除
