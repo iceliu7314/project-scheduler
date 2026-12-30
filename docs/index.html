@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <title>專案進度管理系統</title>
 <meta name="description" content="多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
-<meta name="version" content="20261230065548">
+<meta name="version" content="20261230072033">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
-<link rel="stylesheet" href="style.css?v=20261230065548">
+<link rel="stylesheet" href="style.css?v=20261230072033">
 <style id="lks"></style>
 </head>
 <body>
@@ -45,7 +45,7 @@
   <h2 id="mine">我的專案</h2>
   <form id="nf">
     <label for="nfname" id="nflabel">建立資料夾</label>
-    <div><input id="nfname" maxlength="80" autocomplete="off"><button class="pri">建立</button><button type="button" id="nimp" hidden>從檔案匯入</button></div>
+    <div><input id="nfname" maxlength="80" autocomplete="off"><button class="pri">建立</button><button type="button" id="nimp" aria-haspopup="menu" aria-expanded="false" hidden>匯入 <small>▾</small></button></div>
   </form>
   <div id="flist"></div>
   <section id="shared">
@@ -89,7 +89,7 @@
 <div id="fx" role="dialog" hidden></div>
 <div id="cx" role="dialog" aria-label="顏色" hidden></div>
 <div id="toast" role="status"></div>
-<script src="schedule.js?v=20261230065548"></script>
-<script type="module" src="app.js?v=20261230065548"></script>
+<script src="schedule.js?v=20261230072033"></script>
+<script type="module" src="app.js?v=20261230072033"></script>
 </body>
 </html>

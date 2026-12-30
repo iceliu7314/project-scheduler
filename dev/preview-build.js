@@ -22,7 +22,7 @@ Object.assign(d,{[s]:{name:'小華（範例）'},[s+'/members/demo']:{role:'admi
 t('a','採購',1,null,1);t('b','詢價',1,'a',3);t('c','下單',2,'a',5,['b']);t('e','安裝',2,null,4,['c']);t('g','驗收',3,null,1,['e']);localStorage.setItem('mockdb4',JSON.stringify(d))}}\n`;
   const W = (n, s) => f.writeFileSync(p.join(O, n), s);
   W('index.html', h); W('app.js', a); W('store.js', seed + f.readFileSync(p.join(R, 'dev/store.mock.js'), 'utf8'));
-  for (const n of ['style.css', 'schedule.js', 'export.js', 'link.js', 'msproject.js', 'import.js']) W(n, rd('docs/' + n));
+  for (const n of ['style.css', 'schedule.js', 'export.js', 'link.js', 'msproject.js', 'import.js', 'files.js']) W(n, rd('docs/' + n));
   const y0 = new Date().getFullYear();
   await Promise.all([y0, y0 + 1, y0 + 2].map(async y => { const r = await fetch(`https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/${y}.json`); if (r.ok) W(`cal-${y}.json`, await r.text()); }));
   console.log(f.readdirSync(O).join(' '));

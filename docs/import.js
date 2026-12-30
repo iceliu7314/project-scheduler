@@ -1,24 +1,25 @@
-// 匯入 MS Project 的 XML 與 Excel 表格。純函式：只把檔案變成任務，不碰畫面與資料庫。
+// 匯入 MS Project 的 XML，以及從 Excel、PDF 讀出來的表格（讀檔在 files.js）。純函式：只把檔案變成任務，不碰畫面與資料庫。
 // 讀取結果 M：{ name, F, cols:[{n,t}], tasks:[{ name, par, dur, start, pm, pct, mile, preds:[{i,type,lag}], x, want:{s,e} }], notes:[文字] }
 //   par、preds.i 是 tasks 的索引；want 是檔案裡的開始／完成時刻，用來核對排出來的日期
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unesc = s => s.includes('&') ? s.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (m, d, h, n) => { if (n) return ENT[n] ?? m; const c = d ? +d : parseInt(h, 16); return c <= 0x10ffff ? String.fromCodePoint(c) : ''; }) : s;
-function parseXml(s) {
-  const root = { n: '', c: [], t: '' }, st = [root], re = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<[?!][^>]*>|<(\/?)([^\s>\/]+)[^>]*?(\/?)>|([^<]+)/g;
+const attr = s => { let A; return k => { if (!A) { A = {}; for (const m of s.matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) A[m[1].replace(/^.*:/, '')] ??= unesc(m[2] ?? m[3]); } return A[k]; }; };
+export function parseXml(s) {
+  const root = { n: '', c: [], t: '' }, st = [root], re = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<[?!][^>]*>|<(\/?)([^\s>\/]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
   for (let m; (m = re.exec(s));) {
     const top = st.at(-1);
     if (m[1] !== undefined) top.t += m[1];
-    else if (m[5] !== undefined) top.t += unesc(m[5]);
+    else if (m[6] !== undefined) top.t += unesc(m[6]);
     else if (m[3]) {
-      if (m[2]) { if (st.length < 2 || top.n !== m[3]) throw Error('xml'); st.pop(); }
-      else { const e = { n: m[3], c: [], t: '' }; top.c.push(e); if (!m[4]) st.push(e); }
+      if (m[2]) { if (st.length < 2 || top.n !== m[3].replace(/^.*:/, '')) throw Error('xml'); st.pop(); }
+      else { const e = { n: m[3].replace(/^.*:/, ''), c: [], t: '', a: attr(m[4]) }; top.c.push(e); if (!m[5]) st.push(e); }
     }
   }
   if (st.length !== 1) throw Error('xml');
   return root;
 }
-const kids = (e, n) => e ? e.c.filter(k => k.n === n) : [], kid = (e, n) => e?.c.find(k => k.n === n), val = (e, n) => { const k = kid(e, n); return k ? k.t.trim() : ''; };
+export const kids = (e, n) => e ? e.c.filter(k => k.n === n) : [], kid = (e, n) => e?.c.find(k => k.n === n), val = (e, n) => { const k = kid(e, n); return k ? k.t.trim() : ''; };
 export function decode(buf) { // Project 存的是 UTF-8；也接受 UTF-16
   const b = new Uint8Array(buf), k = b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8';
   return new TextDecoder(k).decode(b);
@@ -26,7 +27,7 @@ export function decode(buf) { // Project 存的是 UTF-8；也接受 UTF-16
 export const isMpp = buf => { const b = new Uint8Array(buf, 0, Math.min(4, buf.byteLength)); return b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; };
 const half = n => Math.round(n * 2) / 2, clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const mins = s => { const m = /^(-?)P(?:(\d+)D)?T?(?:([\d.]+)H)?(?:([\d.]+)M)?(?:([\d.]+)S)?$/.exec(s || ''); return m ? (m[1] ? -1 : 1) * ((+m[2] || 0) * 1440 + (+m[3] || 0) * 60 + (+m[4] || 0) + (+m[5] || 0) / 60) : null; };
-const fail = m => Object.assign(Error(m), { say: m });
+export const fail = m => Object.assign(Error(m), { say: m });
 
 export function readProject(S, text) {
   let P; try { P = kid(parseXml(text), 'Project'); } catch { throw fail('這個檔案不完整或不是 XML，請在 MS Project 重新另存一次。'); }
@@ -110,37 +111,42 @@ export function readProject(S, text) {
   return { name: (val(P, 'Title') || val(P, 'Name').replace(/\.(xml|mpp)$/i, '')).slice(0, 80), F, cols, tasks, notes };
 }
 
-/* ---------- Excel：從剪貼簿貼上的表格（以 Tab 分欄） ---------- */
-export function readTable(text) {
+/* ---------- 表格 ---------- */
+export function readTable(text, sep = '\t') {
   const rows = []; let row = [], c = '', q = false; text = text.replace(/\r\n?/g, '\n');
   for (let i = 0; i < text.length; i++) {
     const h = text[i];
     if (q) { if (h === '"') { if (text[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += h; }
-    else if (h === '"' && !c) { const e = closing(text, i); if (e) q = true; else c += h; }
-    else if (h === '\t') { row.push(c); c = ''; } else if (h === '\n') { row.push(c); rows.push(row); row = []; c = ''; } else c += h;
+    else if (h === '"' && !c) { const e = closing(text, i, sep); if (e) q = true; else c += h; }
+    else if (h === sep) { row.push(c); c = ''; } else if (h === '\n') { row.push(c); rows.push(row); row = []; c = ''; } else c += h;
   }
   row.push(c); rows.push(row);
-  const L = rows.filter(r => r.some(v => v.trim())), w = Math.max(0, ...L.map(r => r.length)); let keep = [...Array(w).keys()].filter(j => L.some(r => (r[j] || '').trim()));
+  return tidy(rows);
+}
+export function tidy(rows) { // 去掉空白的列與欄
+  const L = rows.filter(r => r.some(v => v?.trim())), w = L.reduce((m, r) => Math.max(m, r.length), 0), keep = [...Array(w).keys()].filter(j => L.some(r => (r[j] || '').trim()));
   return L.map(r => keep.map(j => (r[j] ?? '').replace(/\s+$/, '')));
 }
 // 開頭的引號要有對應的結尾（後面接 Tab、換行或結束）才算 Excel 的引號，否則就是內容
-function closing(t, i) { for (let j = i + 1; j < t.length; j++) if (t[j] === '"') { if (t[j + 1] === '"') j++; else return j + 1 === t.length || t[j + 1] === '\t' || t[j + 1] === '\n'; } return false; }
+function closing(t, i, sep) { for (let j = i + 1; j < t.length; j++) if (t[j] === '"') { if (t[j + 1] === '"') j++; else return j + 1 === t.length || t[j + 1] === sep || t[j + 1] === '\n'; } return false; }
 
 export const ROLES = [['', '不匯入'], ['name', '任務名稱'], ['dur', '工期'], ['start', '開始'], ['end', '完成'], ['preds', '前置作業'], ['pct', '進度'], ['wbs', 'WBS 碼'], ['lv', '階層（數字）'], ['id', '編號'], ['x', '自訂欄位']];
-const HEAD = { name: /^(任務|工作|作業|工項|施工|項目)?(名稱|項目|內容)$|^(任務|工項|工作|作業)$|^(task ?)?name$|^task$/, dur: /^(預定|計畫|施工)?(工期|工作天數|日曆天數|天數|日數)$|^duration$/, start: /^(預定|計畫|預計)?(開始|開工|起始)(時間|日期?)?$|^start( date)?$/, end: /^(預定|計畫|預計)?(完成|結束|完工|截止)(時間|日期?)?$|^(finish|end)( date)?$/, preds: /^(前置|先行)(任務|作業|工項|工作)?$|^predecessors?$/, pct: /^(完成)?(進度|百分比|完成率)$|^%? ?complete$|^progress$/, wbs: /^(wbs ?碼?|大綱編號|outline number)$/, lv: /^(大綱)?(階層|層級|階)$|^(outline )?level$/, id: /^(#|編號|識別碼|序號|項次|id|no\.?)$/ };
-const norm = s => s.normalize('NFKC').replace(/[（(][^）)]*[)）]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-export function guess(rows) { // → { head, map }
-  if (!rows.length) return { head: false, map: [] };
+const HEAD = { name: /^(任務|工作|作業|工項|施工|工程|分項|項目)?(名稱|項目|內容)$|^(任務|工項|工作|作業)$|^(task ?)?name$|^task$/, dur: /^(預定|計畫|預計|施工)?(工期|工作天數|日曆天數|天數|日數)$|^duration$/, start: /^(預定|計畫|預計)?(開始|開工|起始)(時間|日期?)?$|^start( date)?$/, end: /^(預定|計畫|預計)?(完成|結束|完工|截止)(時間|日期?)?$|^(finish|end)( date)?$/, preds: /^(前置|先行)(任務|作業|工項|工作)?$|^predecessors?$/, pct: /^(完成)?(進度|百分比|完成率)$|^%? ?complete$|^progress$/, wbs: /^(wbs ?碼?|大綱編號|outline number)$/, lv: /^(大綱)?(階層|層級|階)$|^(outline )?level$/, id: /^(#|編號|識別碼|序號|項次|id|no\.?)$/ };
+const norm = s => s.normalize('NFKC').replace(/[（(][^）)]*[)）]/g, '').replace(/\s+/g, ' ').replace(/(?<=[\u3400-\u9fff]) (?=[\u3400-\u9fff])/g, '').trim().toLowerCase();
+export const roleOf = h => { const s = norm(h); return Object.keys(HEAD).find(k => HEAD[k].test(s)) || ''; };
+export function guess(all) { // → { head, map, at }：at 是標題在第幾列，前面的表格名稱等不算
+  if (!all.length) return { head: false, map: [], at: 0 };
+  const at = Math.max(0, all.slice(0, 30).findIndex(r => new Set(r.map(roleOf).filter(Boolean)).size > 1)), rows = all.slice(at);
   const used = new Set(), map = rows[0].map(h => { const k = Object.keys(HEAD).find(k => !used.has(k) && HEAD[k].test(norm(h))); if (k) used.add(k); return k || ''; }), head = used.size > 0;
-  if (head) return { head, map: map.map((k, j) => k || (rows[0][j].trim() ? 'x' : '')) };
+  if (head) { let n = 0; return { head, at, map: map.map((k, j) => k || (rows[0][j].trim() && !day(rows[0][j]) && !/^[\d.\s\/]+$/.test(rows[0][j]) && n++ < 15 ? 'x' : '')) }; } // 日期或數字當標題的，多半是畫在格子裡的甘特圖
   const col = j => rows.slice(0, 50).map(r => r[j].trim()).filter(Boolean), W = rows[0].map((_, j) => col(j)), pick = (k, ok) => { const j = W.findIndex((L, j) => !map[j] && L.length && L.filter(ok).length >= L.length * .7); if (j >= 0) map[j] = k; };
   pick('start', v => day(v)); pick('end', v => day(v)); pick('dur', v => /天|日|day|^\d+(\.\d+)?d$/i.test(v)); pick('pct', v => /%$/.test(v));
   pick('wbs', v => /^\d+(\.\d+)*$/.test(v) && W.some(L => L.some(q => /^\d+\.\d/.test(q) && L.includes(v)))); pick('name', v => !/^[\d.,%\s-]+$/.test(v)); { const j = W.findIndex((L, j) => !map[j] && L.length > 1 && L.every((v, i) => /^\d+$/.test(v) && (!i || +v > +L[i - 1]))); if (j >= 0) map[j] = 'id'; } if (!map.includes('dur')) pick('dur', v => /^\d+(\.\d+)?$/.test(v));
   if (!map.includes('name')) map[0] = 'name';
-  return { head, map };
+  return { head, map, at };
 }
 // 日期 → { y, m, d, pm }：西元、民國、月/日/西元年；只有月日時年份另外補
-function day(v) {
+export function day(v) {
   const s = v.normalize('NFKC'), t = /(\d{1,2}):\d\d/.exec(s), pm = /下午|pm/i.test(s) || !!(t && +t[1] >= 12 && !/上午|am/i.test(s)); let m;
   const ok = (y, mo, d) => { const x = new Date(Date.UTC(y, mo - 1, d)); return y >= 1990 && y <= 2110 && x.getUTCMonth() === mo - 1 && x.getUTCDate() === d ? { y, m: mo, d, pm } : null; };
   if ((m = /(?:^|\D)(\d{3,4})\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})(?!\d)/.exec(s))) return ok(+m[1] + (m[1].length === 3 ? 1911 : 0), +m[2], +m[3]);
@@ -148,22 +154,22 @@ function day(v) {
   if ((m = /^(?:週.|星期.)?\s*(\d{1,2})\s*[\/月]\s*(\d{1,2})\s*日?(?:\s*\(.*\))?$/.exec(s))) { const o = ok(2028, +m[1], +m[2]); return o && { ...o, y: null }; }
   return null;
 }
-function days(v, wk) { // 「5」「5 天」「5d」「2 週」「4 小時」→ 天數
+export function days(v, wk) { // 「5」「5 天」「5d」「2 週」「4 小時」→ 天數
   const m = /^(\d+(?:\.\d+)?)\s*(.*?)\??$/.exec(v.normalize('NFKC').replace(/,/g, '').trim()); if (!m) return null; const u = m[2].toLowerCase().replace(/\s|個/g, '');
   const k = !u || /^(天|日|工作天|工作日|日曆天|工期天|d|days?|dys?)$/.test(u) ? 1 : /^(週|周|星期|w|wks?|weeks?)$/.test(u) ? wk ? 5 : 7 : /^(月|mo|mons?|months?)$/.test(u) ? wk ? 20 : 30 : /^(小時|工時|時|h|hrs?|hours?)$/.test(u) ? 1 / 8 : /^(分鐘?|m|mins?)$/.test(u) ? 1 / 480 : null;
   return k === null ? null : m[1] * k;
 }
 /* f：{ skip } 決定一週算幾天；map：每一欄的用途；head：第一列是不是標題 */
 export function tableModel(S, rows, map, head, f, year = new Date().getUTCFullYear()) {
-  const at = k => map.indexOf(k), body = head ? rows.slice(1) : rows, line = i => i + (head ? 2 : 1), bad = [], notes = [], tasks = [];
+  const at = k => map.indexOf(k), body = head ? rows.slice(1) : rows, line = i => rows.no?.[i + (head ? 1 : 0)] ?? i + (head ? 2 : 1), bad = [], notes = [], tasks = [];
   if (at('name') < 0) throw fail('請先指定哪一欄是「任務名稱」。'); if (!body.length) throw fail('除了標題列以外，沒有任務。');
   const get = (r, k) => at(k) < 0 ? '' : r[at(k)].trim(), oops = (i, k, v, why) => bad.push(`第 ${line(i)} 列「${ROLES.find(q => q[0] === k)[1]}」的「${v.slice(0, 30)}」${why}`);
   const P = body.map(r => get(r, 'pct')).filter(Boolean), frac = P.length && P.every(v => /^(0?\.\d+|0|1(\.0+)?)$/.test(v)) && P.some(v => v.includes('.')); let noYear = false, rounded = 0;
   const date = (i, k) => { const v = get(body[i], k); if (!v || /^(na|n\/a|-)$/i.test(v)) return null; const d = day(v); if (!d) { oops(i, k, v, '看不懂，已略過'); return null; } if (d.y === null) { noYear = true; d.y = year; } return Date.UTC(d.y, d.m - 1, d.d) / 864e5 + (d.pm && k === 'start' ? .5 : 0); };
-  const st = [], byId = new Map(), byWbs = new Map();
+  const st = [], byId = new Map(), byWbs = new Map(), group = rows.lv && !body.some(r => /^\s/.test(r[at('name')])) ? i => rows.lv[i + (head ? 1 : 0)] || 0 : null; // Excel 的群組層次
   body.forEach((r, i) => {
     const full = at('name') < 0 ? '' : r[at('name')], name = full.trim(), w = get(r, 'wbs').normalize('NFKC').replace(/(\.0+)+$|\.+$/g, ''), l = get(r, 'lv'); let lv = 0;
-    if (at('wbs') >= 0) lv = w ? w.split(/[.\-]/).length - 1 : (st.at(-1)?.[1] ?? 0); else if (at('lv') >= 0) { lv = parseInt(l.normalize('NFKC')); if (!Number.isFinite(lv)) { if (l) oops(i, 'lv', l, '不是數字'); lv = st.at(-1)?.[1] ?? 0; } } else for (const c of full) { if (c === '\u3000' || c === '\t') lv += 2; else if (/\s/.test(c)) lv += 1; else break; }
+    if (at('wbs') >= 0) lv = w ? w.split(/[.\-]/).length - 1 : (st.at(-1)?.[1] ?? 0); else if (at('lv') >= 0) { lv = parseInt(l.normalize('NFKC')); if (!Number.isFinite(lv)) { if (l) oops(i, 'lv', l, '不是數字'); lv = st.at(-1)?.[1] ?? 0; } } else if (group) lv = group(i); else for (const c of full) { if (c === '\u3000' || c === '\t') lv += 2; else if (/\s/.test(c)) lv += 1; else break; }
     while (st.length && st.at(-1)[1] >= lv) st.pop();
     const par = st.length ? st.at(-1)[0] : null; st.push([i, lv]); if (par !== null) tasks[par].sum = true;
     if (!name) oops(i, 'name', '', '是空的，先命名為「未命名」');
@@ -182,6 +188,10 @@ export function tableModel(S, rows, map, head, f, year = new Date().getUTCFullYe
       if (!o.preds.some(x => x.i === j)) o.preds.push({ i: j, type: (m[2] || 'FS').toUpperCase(), lag: g === 'pct' ? { p: (m[3] === '-' ? -1 : 1) * m[4] / 100 } : clamp(half((m[3] === '-' ? -1 : 1) * g), -999, 999) });
     }
   });
+  if (at('start') >= 0) { // 沒有日期的任務放在上層任務的開始日，才不會把上層的開始日拉早
+    let n = 0; for (const o of tasks) { if (o.sum || o.preds.length || o.want.s !== null || o.want.e !== null) continue; let p = o.par; while (p !== null && tasks[p].want.s === null) p = tasks[p].par; if (p !== null) { o.want.s = tasks[p].want.s; n++; } }
+    if (n) notes.push(`${n} 個任務在檔案裡沒有日期，先放在上層任務的開始日。`);
+  }
   for (const o of tasks) for (const l of o.preds) if (l.lag?.p !== undefined) l.lag = clamp(half((tasks[l.i].dur ?? 1) * l.lag.p), -999, 999);
   const cols = [];
   map.forEach((k, j) => {
@@ -193,6 +203,16 @@ export function tableModel(S, rows, map, head, f, year = new Date().getUTCFullYe
   if (noYear) notes.push(`有些日期沒有年份，當成 ${year} 年。`); if (rounded) notes.push(`${rounded} 個任務的工期不是半天的倍數，已換成最接近的半天。`);
   const s = tasks.map(t => t.want.s).filter(n => n !== null);
   return { name: '', F: { start: S.toS(s.length ? Math.floor(Math.min(...s)) : S.today()) }, cols, tasks, notes, bad };
+}
+
+// 從工期和起訖日看出檔案算的是工作天（true）還是日曆天（false）；看不出來是 null
+export function workdays(M) {
+  let a = 0, b = 0;
+  for (const { dur, want: { s, e } } of M.tasks) {
+    if (!dur || s === null || e === null || e - s > 4000) continue; const n0 = Math.floor(s), c = e - n0; let w = 0; for (let n = n0; n < e; n++) if ((n + 4) % 7 % 6) w++;
+    if (c !== w) Math.abs(c - dur) < Math.abs(w - dur) ? b++ : a++;
+  }
+  return a + b ? a >= b : null;
 }
 
 /* ---------- 變成任務，並核對日期 ----------

@@ -1,8 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230065548';
-import { toProject } from './msproject.js?v=20261230065548';
-import { readProject, readTable, tableModel, guess, build, decode, isMpp, ROLES } from './import.js?v=20261230065548';
-import { copyTasks, span, uses } from './link.js?v=20261230065548';
-import { Store } from './store.js?v=20261230065548';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230072033';
+import { toProject } from './msproject.js?v=20261230072033';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261230072033';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261230072033';
+import { copyTasks, span, uses } from './link.js?v=20261230072033';
+import { Store } from './store.js?v=20261230072033';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -226,7 +227,7 @@ const A = {
     if (commit(ids.map(id => ({ op: 'del', id })))) { sel.clear(); pick(sch.rows[Math.min(i, sch.rows.length - 1)]?.id || '+', 'name'); toast(`已刪除 ${ids.length} 個任務，可按「復原」救回。`); }
   },
   undo() { undo.length ? stepBack() : toast('沒有可以復原的動作。'); }, redo() { redo.length ? stepOn() : toast('沒有可以重做的動作。'); },
-  pdf() { outDialog(false); }, print() { outDialog(true); }, mpp() { projectDialog(); }, inp() { fileDialog('p'); }, inx() { fileDialog('x'); },
+  pdf() { outDialog(false); }, print() { outDialog(true); }, mpp() { projectFile(); }, inp() { fileDialog('p'); }, inx() { fileDialog('x'); }, ind() { fileDialog('d'); },
   cal() { calDialog(); }, fmt() { showC(); }, color() { cx.hidden ? showC() : hideC(); }, style() { styleDialog(); }, imp() { impDialog(); }, lock() { lockDialog(); },
   today() { if (view === 'grid') setView(innerWidth < 600 ? 'gantt' : 'both'); goto(Sched.today()); }
 };
@@ -567,41 +568,43 @@ function impDialog() {
   };
 }
 
-/* ---------- 從檔案匯入：MS Project、Excel ---------- */
-const MAXIN = 1000;
+/* ---------- 從檔案匯入：MS Project、Excel、PDF。在專案裡匯入到該專案，在資料夾裡建成新專案 ---------- */
+const MAXIN = 1000, PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.149/';
+const KIND = { p: ['.xml 檔案', '.xml,.mpp,text/xml,application/xml'], x: ['Excel 表格', '.xlsx,.xlsm,.xls,.csv'], d: ['PDF', '.pdf,application/pdf'] };
+async function pdfLib() { // 用到才下載
+  try { const L = await import(PDFJS + 'legacy/build/pdf.min.mjs'); L.GlobalWorkerOptions.workerSrc = PDFJS + 'legacy/build/pdf.worker.min.mjs'; return L; } catch (e) { console.error(e); throw Object.assign(Error('pdf'), { say: '讀取 PDF 的元件載入失敗，請檢查網路後再選一次檔案。' }); }
+}
 function fileDialog(kind) {
   const pj = pid, folder = pj ? F.folder : gid, D = db, one = pj ? picked() : [], ok0 = r => !r.t.src && !held(r.t), par0 = one.length === 1 && ok0(R(one[0])) ? one[0] : '';
   if (!folder || cut) return;
-  let M = null, B = null, rows = [], map = [], head = false, file = '', named = false, busy = false, no = 0, gov = {};
+  const want = kind; let M = null, B = null, sheets = [], rows = [], map = [], head = false, file = '', named = false, chose = false, wd = null, busy = false, no = 0, gov = {};
   const seg = (n, label, L, v) => `<div class="opt" role="radiogroup" aria-label="${label}">${L.map(([k, l]) => `<label><input type="radio" name="${n}" value="${k}"${k === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
-  dialog(`<div class="pdf"><div class="side"><h2>從檔案匯入</h2><h3>來源</h3>${seg('ik', '來源', [['p', 'MS Project'], ['x', 'Excel']], kind)}
-    <div id="i1"><label>選擇 .xml 檔<input id="if" type="file" accept=".xml,.mpp,text/xml,application/xml"></label><p class="mut">在 MS Project 按「檔案 → 另存新檔」，類型選「XML 格式 (*.xml)」，再選那個檔案。</p></div>
-    <div id="i2"><p class="mut">在 Excel 選取表格（連同標題列）並複製，貼到右邊的框裡。</p></div>
-    ${pj ? `<h3>匯入到</h3>${seg('id', '匯入到', [['c', '目前專案'], ['n', '新專案']], 'c')}` : ''}
-    <div id="i3"><label>放在這個任務底下<select id="ip"><option value="">（最上層）</option>${pj ? sch.rows.filter(ok0).map(r => `<option value="${esc(r.id)}"${r.id === par0 ? ' selected' : ''}>${'\u3000'.repeat(r.lv)}${r.n}. ${esc(r.t.name)}</option>`).join('') : ''}</select></label></div>
-    <label><span id="il"></span><input id="in" maxlength="80" autocomplete="off"></label>
-    <div id="i4"><label>專案開始日<input id="is" type="date"></label><h3>工期型態</h3>${seg('iw', '工期型態', [['1', '工作天'], ['0', '日曆天']], '1')}<label class="ck"><input type="checkbox" id="ig" checked>自動查詢政府國定假日</label></div>
+  dialog(`<div class="pdf"><div class="side"><h2>匯入 ${KIND[kind][0]}</h2>
+    <label>選擇檔案<input id="if" type="file" accept="${KIND[kind][1]}"></label>
+    ${pj ? `<label>放在這個任務底下<select id="ip"><option value="">（最上層）</option>${sch.rows.filter(ok0).map(r => `<option value="${esc(r.id)}"${r.id === par0 ? ' selected' : ''}>${'\u3000'.repeat(r.lv)}${r.n}. ${esc(r.t.name)}</option>`).join('')}</select></label>` : ''}
+    <label>${pj ? '摘要任務名稱' : '新專案名稱'}<input id="in" maxlength="80" autocomplete="off"></label>
+    ${pj ? '' : `<div id="i4" hidden><label>專案開始日<input id="is" type="date"></label><h3>工期型態</h3>${seg('iw', '工期型態', [['1', '工作天'], ['0', '日曆天']], '1')}<label class="ck"><input type="checkbox" id="ig" checked>自動查詢政府國定假日</label></div>`}
     <p id="ie" class="bad" role="alert"></p><p id="iq" role="status"></p><div class="act"><button value="x" formnovalidate>取消</button><button class="pri" value="ok" disabled>匯入</button></div></div>
-    <div id="iv" tabindex="0" aria-label="預覽"><div id="ix"><label>貼上 Excel 表格<textarea id="it" rows="6" spellcheck="false" wrap="off" placeholder="點這裡，按 Ctrl+V 貼上"></textarea></label><div id="im"></div></div><div id="io"></div></div></div>`, () => { if (!busy && B) go(); return false; });
-  const dlg = $('dlg'), f = dlg.firstChild, ok = f.querySelector('.act .pri'), here = () => $('iv')?.closest('form') === f && dlg.open, fresh = () => !pj || f.elements.id.value === 'n';
+    <div id="iv" tabindex="0" aria-label="預覽"><div id="im"></div><div id="io"></div></div></div>`, () => { if (!busy && B) go(); return false; });
+  const dlg = $('dlg'), f = dlg.firstChild, ok = f.querySelector('.act .pri'), here = () => $('iv')?.closest('form') === f && dlg.open, fresh = () => !pj, table = () => kind !== 'p';
   dlg.classList.add('wide'); dlg.addEventListener('close', () => dlg.classList.remove('wide'), { once: true });
+  const hint = '<p class="mut">選擇檔案後，這裡會顯示預覽。</p>'; $('io').innerHTML = hint;
   const bad = m => { M = B = null; ok.disabled = true; $('io').innerHTML = ''; $('iq').textContent = ''; $('ie').textContent = m; };
-  const face = () => {
-    const x = kind === 'x', n = fresh(); $('i1').hidden = $('ix').hidden = x; $('ix').hidden = !x; $('i2').hidden = !x; $('i3').hidden = n; $('i4').hidden = !(n && x);
-    $('il').textContent = n ? '新專案名稱' : '摘要任務名稱';
-  };
-  // 目標專案的設定：加進目前專案就用目前的；新專案用檔案裡的行事曆，Excel 沒有行事曆所以在左邊選
+  // 目標專案的設定：加進目前專案就用目前的；新專案用檔案裡的行事曆，Excel 和 PDF 沒有行事曆所以在左邊選
   const target = () => !fresh() ? F : kind === 'p' ? { cols: {}, ...M.F } : { cols: {}, start: $('is').value || M.F.start, skip: f.elements.iw.value === '1', ext: true, hol: [], mk: [], gov: { ...gov, on: $('ig').checked && f.elements.iw.value === '1' } };
   const wid = uid();
   async function calc() { // 重新排程並更新預覽
     const n = ++no; $('ie').textContent = ''; ok.disabled = true; B = null;
     try {
-      if (kind === 'x') { if (!rows.length) return bad(''); M = tableModel(Sched, rows, map, head, { skip: fresh() ? f.elements.iw.value === '1' : F.skip }); if (!$('is').value) $('is').value = M.F.start; }
+      if (table()) {
+        if (!rows.length) return bad(''); M = tableModel(Sched, rows, map, head, { skip: fresh() ? f.elements.iw.value === '1' : F.skip }); wd = workdays(M);
+        if (fresh()) { if (!chose && wd !== null && wd !== (f.elements.iw.value === '1')) { f.elements.iw.value = wd ? '1' : '0'; M = tableModel(Sched, rows, map, head, { skip: wd }); } if (!$('is').value) $('is').value = M.F.start; }
+      }
       if (!M) return;
       if (M.tasks.length > MAXIN) return bad(`一次最多匯入 ${MAXIN} 個任務，這個檔案有 ${M.tasks.length} 個。`);
-      const make = () => { const t = target(), par = fresh() ? null : wid, up = $('ip').value || null, T0 = fresh() ? new Map() : new Map(T).set(wid, blank($('in').value.trim() || '匯入的任務', up, lastOrd(up))); return build(Sched, M, t, { uid, T0, par }); };
+      const make = () => { const t = target(), par = fresh() ? null : wid, up = $('ip')?.value || null, T0 = fresh() ? new Map() : new Map(T).set(wid, blank($('in').value.trim() || '匯入的任務', up, lastOrd(up))); return build(Sched, M, t, { uid, T0, par }); };
       let b = make();
-      if (fresh() && kind === 'x' && target().gov.on) for (let i = 0; i < 3; i++) {
+      if (fresh() && table() && target().gov.on) for (let i = 0; i < 3; i++) {
         const Y = b.r.rows.flatMap(r => [r.ds, r.de]).map(n => +Sched.toS(n).slice(0, 4)), L = []; for (let y = Math.min(...Y); y <= Math.min(Math.max(...Y), Math.min(...Y) + 20); y++) if (!('y' + y in gov)) L.push(y);
         if (!L.length) break; $('iq').textContent = '正在查詢國定假日…';
         await Promise.all(L.map(async y => { try { gov['y' + y] = await getYear(y) || []; } catch { gov['y' + y] = []; miss = true; } })); if (n !== no || !here()) return;
@@ -613,37 +616,47 @@ function fileDialog(kind) {
   let miss = false;
   function preview() {
     const L = B.ids.map(id => B.r.by.get(id)).sort((a, b) => a.n - b.n), at = new Map(B.ids.map((id, i) => [id, i])), off = new Set(B.diff), lv0 = Math.min(...L.map(r => r.lv)), d1 = n => show(Math.floor(n)) + (n % 1 ? ' 下午' : '');
-    const tips = [...M.notes, ...B.notes, ...(B.pins ? [`${B.pins} 個任務會固定開始日（紅點），日期才會和檔案一樣。`] : []), ...(!fresh() && kind === 'p' ? ['日期依目前專案的行事曆計算，檔案裡的假日不會帶進來。'] : []), ...(miss ? ['有些年份的國定假日現在查不到，開啟專案時會再查一次。'] : [])], nc = Object.values(B.cols);
+    const tips = [...M.notes, ...B.notes, ...(B.pins ? [`${B.pins} 個任務會固定開始日（紅點），日期才會和檔案一樣。`] : []), ...(!fresh() && kind === 'p' ? ['日期依目前專案的行事曆計算，檔案裡的假日不會帶進來。'] : []), ...(!fresh() && table() && wd !== null && wd !== (F.skip !== false) ? [`檔案的工期看起來是${wd ? '工作天' : '日曆天'}，但這個專案是${wd ? '日曆天' : '工作天'}，所以完成日會不同。`] : []), ...(miss ? ['有些年份的國定假日現在查不到，開啟專案時會再查一次。'] : [])], nc = Object.values(B.cols);
     if (nc.length) tips.push(`會新增欄位：${nc.map(c => c.n).join('、')}。`);
     const box = (c, h, L) => L.length ? `<details class="tip ${c}"${L.length < 12 ? ' open' : ''}><summary>${h}</summary><ul>${L.slice(0, 100).map(t => `<li>${esc(t)}</li>`).join('')}${L.length > 100 ? `<li>還有 ${L.length - 100} 項</li>` : ''}</ul></details>` : '';
     $('iq').textContent = `共 ${L.length} 個任務，${show(Math.min(...L.map(r => r.ds)))} – ${show(Math.max(...L.map(r => r.de)))}`;
     $('io').innerHTML = box('bad', `${M.bad?.length} 個地方看不懂`, M.bad || []) + (off.size ? `<p class="tip bad">${off.size} 個任務的日期和檔案不同，下表用紅字標出檔案裡的日期。</p>` : L.length && B.want.some(w => w.s !== null || w.e !== null) ? '<p class="tip">所有任務的日期都和檔案相同。</p>' : '') + box('', '說明', tips)
       + `<div class="it"><table><tr><th>#</th><th>任務名稱</th><th>工期</th><th>開始</th><th>完成</th><th>前置作業</th><th>進度</th></tr>${L.slice(0, 500).map(r => { const i = at.get(r.id), w = B.want[i], o = off.has(i); return `<tr${r.sum ? ' class="s"' : ''}><td>${r.n}</td><td style="padding-left:${8 + (r.lv - lv0) * 16}px">${r.mk && !r.sum ? '◆ ' : ''}${esc(r.t.name)}</td><td>${r.dur} 天</td><td>${show(r.ds)}${r.sp === '下午' && !r.ms ? ' 下午' : ''}${o && w.s !== null && (Math.floor(w.s) !== r.ds || (!w.day && !r.ms && (w.s % 1 > 0) !== (r.sp === '下午'))) ? `<br><span class="bad">檔案：${d1(w.s)}</span>` : ''}</td><td>${show(r.de)}${r.ep === '上午' && !r.ms ? ' 上午' : ''}${o && w.e !== null && (Math.ceil(w.e) - 1 !== r.de || (!w.day && (w.e % 1 > 0) !== (r.ep === '上午'))) ? `<br><span class="bad">檔案：${show(Math.ceil(w.e) - 1)}${w.e % 1 ? ' 上午' : ''}</span>` : ''}</td><td>${esc(Sched.fmtPreds(r.t, B.r.by))}</td><td>${r.pct}%</td></tr>`; }).join('')}</table></div>${L.length > 500 ? `<p class="mut">預覽只列前 500 個，匯入時會全部匯入。</p>` : ''}`;
   }
-  function mapper() { // Excel：每一欄是什麼
-    $('im').innerHTML = !rows.length ? '' : `<label class="ck"><input type="checkbox" id="ih"${head ? ' checked' : ''}>第一列是標題</label><p class="mut">確認每一欄的用途：</p><div class="it"><table><tr>${map.map((k, j) => `<th><select data-j="${j}" aria-label="第 ${j + 1} 欄的用途">${ROLES.map(([v, n]) => `<option value="${v}"${v === k ? ' selected' : ''}>${n}</option>`).join('')}</select></th>`).join('')}</tr>${rows.slice(0, 4).map((r, i) => `<tr${!i && head ? ' class="s"' : ''}>${r.map(v => `<td>${esc(v.slice(0, 60))}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  function mapper() { // Excel、PDF：每一欄是什麼
+    $('im').innerHTML = !rows.length ? '' : (sheets.length > 1 ? `<label>工作表<select id="iz">${sheets.map((q, i) => `<option value="${i}"${q.rows === sheets.on ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : '') + `<label class="ck"><input type="checkbox" id="ih"${head ? ' checked' : ''}>第一列是標題</label><p class="mut">確認每一欄的用途：</p><div class="it"><table><tr>${map.map((k, j) => `<th><select data-j="${j}" aria-label="第 ${j + 1} 欄的用途">${ROLES.map(([v, n]) => `<option value="${v}"${v === k ? ' selected' : ''}>${n}</option>`).join('')}</select></th>`).join('')}</tr>${rows.slice(0, 4).map((r, i) => `<tr${!i && head ? ' class="s"' : ''}>${r.map(v => `<td>${esc(v.slice(0, 60))}</td>`).join('')}</tr>`).join('')}</table></div>`;
   }
-  const paste = () => { rows = readTable($('it').value); ({ head, map } = guess(rows)); $('it').rows = rows.length ? 2 : 6; $('is').value = ''; mapper(); calc(); };
+  function sheet(q) { // 換工作表，或剛讀完檔案
+    const g = guess(q.rows), k = g.at; sheets.on = q.rows; rows = q.rows.slice(k); rows.no = q.rows.no?.slice(k); rows.lv = q.rows.lv?.slice(k); ({ head, map } = g); chose = false; if (fresh()) $('is').value = ''; mapper(); return calc();
+  }
   async function load() {
-    const x = $('if').files[0], n = ++no; bad(''); if (!x) return; if (x.size > 6e7) return bad('檔案太大，最多 60 MB。'); $('iq').textContent = '正在讀取…';
+    const x = $('if').files[0], n = ++no, stale = () => n !== no || !here(); bad(''); rows = []; sheets = []; $('im').innerHTML = ''; if (!pj) $('i4').hidden = true; if (!x) { $('io').innerHTML = hint; return; } if (x.size > 6e7) return bad('檔案太大，最多 60 MB。'); $('iq').textContent = '正在讀取…';
     try {
-      const b = await x.arrayBuffer(); if (n !== no || !here()) return;
-      if (isMpp(b)) return bad('.mpp 檔不能直接匯入。請用 MS Project 開啟它，按「檔案 → 另存新檔」，類型選「XML 格式 (*.xml)」，再選那個檔案。');
-      M = readProject(Sched, decode(b)); file = x.name.replace(/\.xml$/i, ''); if (!named) $('in').value = (M.name || file).slice(0, 80); calc();
-    } catch (e) { if (!e.say) console.error(e); if (here()) bad(e.say || '這個檔案讀不出來。'); }
+      const b = await x.arrayBuffer(); if (stale()) return; const h = new TextDecoder('latin1').decode(b.slice(0, 1024)), ext = /\.(\w+)$/.exec(x.name)?.[1].toLowerCase();
+      if (isMpp(b)) return bad(ext === 'mpp' || (kind === 'p' && ext !== 'xls') ? '.mpp 檔不能直接匯入。請用 MS Project 開啟它，按「檔案 → 另存新檔」，類型選「XML 格式 (*.xml)」，再選那個檔案。' : '這是舊版的 .xls，或是有密碼的檔案。請用 Excel 開啟它，另存成沒有密碼的「Excel 活頁簿 (*.xlsx)」，再選那個檔案。');
+      // 看內容決定怎麼讀，選錯選單也沒關係
+      kind = h.startsWith('PK') ? 'x' : h.includes('%PDF-') ? 'd' : ext === 'csv' || (want === 'x' && ext === 'txt') ? 'x' : 'p'; let L;
+      if (kind === 'p' && !/^\W*</.test(h)) return bad(`這不是${{ p: ' MS Project 的 XML ', x: ' Excel ', d: ' PDF ' }[want]}檔，或檔案已損壞。`);
+      if (kind === 'x') L = h.startsWith('PK') ? await readXlsx(b) : readCsv(b);
+      if (kind === 'd') { const lib = await pdfLib(); if (stale()) return; L = [{ name: '', rows: await readPdf(lib, b, { cMapUrl: PDFJS + 'cmaps/', cMapPacked: true, isEvalSupported: false }, (k, m) => { if (!stale()) $('iq').textContent = `正在讀取第 ${k} / ${m} 頁…`; }) }]; }
+      if (stale()) return; if (kind === 'p') M = readProject(Sched, decode(b)); else if (!L[0]?.rows.length) return bad('這個檔案裡沒有資料。');
+      file = x.name.replace(/\.\w+$/, ''); if (!named) $('in').value = ((kind === 'p' && M.name) || file).slice(0, 80);
+      f.querySelector('h2').textContent = '匯入 ' + KIND[kind][0]; if (!pj) $('i4').hidden = !table();
+      if (!table()) return calc(); sheets = L; await sheet(L.find(q => new Set(guess(q.rows).map.filter(k => k && k !== 'x')).size > 1 && guess(q.rows).head) || L[0]);
+    } catch (e) { if (!e.say) console.error(e); if (!stale()) bad(e.say || '這個檔案讀不出來。'); }
   }
   f.onchange = e => {
     const t = e.target; if (busy) return;
-    if (t.name === 'ik') { kind = t.value; M = null; bad(''); face(); if (kind === 'p') { if ($('if').files[0]) load(); } else if (rows.length) calc(); return; }
     if (t.id === 'if') return load();
-    if (t.id === 'it') return;
+    if (t.id === 'iz') return sheet(sheets[+t.value]), $('iz').focus();
+    if (t.name === 'iw') chose = true;
     if (t.id === 'ih') { head = t.checked; return calc(), mapper(); }
     if (t.dataset.j) { const j = +t.dataset.j; if (t.value && t.value !== 'x') map.forEach((k, i) => { if (k === t.value) map[i] = ''; }); map[j] = t.value; mapper(); f.querySelector(`[data-j="${j}"]`).focus(); return calc(); }
-    face(); if (t.id !== 'in') calc();
+    if (t.id !== 'in' && (M || rows.length)) calc();
   };
-  f.oninput = e => { if (e.target.id === 'it') paste(); if (e.target.id === 'in') named = !!e.target.value; };
+  f.oninput = e => { if (e.target.id === 'in') named = !!e.target.value; };
   async function go() {
-    const name = $('in').value.trim() || (kind === 'p' ? file : '') || '匯入的任務'; if (cut) return;
+    const name = $('in').value.trim() || file || '匯入的任務'; if (cut) return;
     if (!fresh()) {
       if (pj !== pid || ro) return dlg.close(); const up = $('ip').value || null;
       if (up && !T.has(up)) { $('ie').textContent = '選的任務剛被刪除，請重新選擇。'; return; }
@@ -651,7 +664,6 @@ function fileDialog(kind) {
       if (!commit(ops)) return; dlg.close(); if (up) closed.delete(up); if (flt.size) ops.forEach(o => stay.add(o.id)); if (view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
       pick(wid, 'name'); return toast(`已匯入 ${B.ids.length} 個任務，可按「復原」取消。`);
     }
-    if (kind === 'x' && !$('in').value.trim()) { $('ie').textContent = '請輸入新專案名稱。'; return $('in').focus(); }
     busy = true; f.querySelectorAll('input,select,textarea,button').forEach(b => { b.disabled = true; });
     const id = uid(), n = fails, P = projects, t = target(), d = { name, by: me, at: Date.now(), folder, start: t.start, skip: t.skip, ext: true, hol: t.hol, mk: t.mk, gov: t.gov, cols: B.cols, sum: sumOf(B.r) }; let k = 0;
     await send('projects/' + id, () => D.doc('projects/' + id).set(d));
@@ -659,7 +671,7 @@ function fileDialog(kind) {
     const lost = fails > n; dlg.close(); if (!P.has(id)) return;
     location.hash = to('p', id); toast(lost ? '有些任務沒有存入。請刪除這個新專案，稍後再匯入一次。' : `已建立「${name}」，匯入 ${B.ids.length} 個任務。`);
   }
-  face(); (kind === 'x' ? $('it') : $('if')).focus();
+  $('if').focus();
 }
 
 /* ---------- 表格 ---------- */
@@ -970,8 +982,8 @@ const hide = () => { menu.hidden = true; from?.setAttribute('aria-expanded', 'fa
 const MENUS = {
   edit: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], ['wrap', '把選取的包成摘要任務'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], null, ['link', '依序連結選取的任務'], ['unlink', '移除前置作業'], null, ['del', '刪除任務']],
   proj: [['cal', '行事曆與工期'], ['imp', '匯入子任務'], ['style', '整體字體與顏色']],
-  in: [['inp', 'MS Project 檔案'], ['inx', 'Excel 表格']],
-  out: [['print', '列印'], ['pdf', 'PDF'], ['mpp', 'MS Project（.mpp）']],
+  in: [['inp', '.xml 檔案'], ['inx', 'Excel 表格'], ['ind', 'PDF']],
+  out: [['print', '列印'], ['pdf', 'PDF'], ['mpp', 'MS Project（.xml）']],
   gantt: [['g-crit', '要徑線'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
   grid: [['g-wbs', 'WBS 碼欄位'], ['g-pct', '進度欄位'], null, ['g-lh', '橫格線'], ['g-lv', '直格線'], null, ['lock', '鎖定欄位']],
   row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']]
@@ -1197,20 +1209,14 @@ async function saveFile(f, name) {
   return `已下載 ${name}`;
 }
 const fileName = ext => `${F.name.replace(/[\\/:*?"<>|]/g, '_')}_${Sched.toS(Sched.today()).replaceAll('-', '')}.${ext}`;
-function projectDialog() {
-  const x = cols(true).filter(c => c.x), miss = x.slice(30);
-  dialog(`<h2>匯出到 MS Project</h2>
-    <p>網頁沒辦法直接產生 .mpp，所以會下載 Project 能開啟的 .xml 檔，再用 Project 存成 .mpp：</p>
-    <ol class="steps"><li>用 MS Project 開啟下載的 .xml 檔。</li><li>出現「匯入精靈」時，選「設為新的專案」，按「完成」。</li><li>按「檔案 → 另存新檔」，類型選「專案 (*.mpp)」。</li></ol>
-    <p class="mut">會帶入全部 ${sch.rows.length} 個任務的階層、工期、日期、前置作業、進度、里程碑、行事曆與自訂欄位；字體與顏色不會帶入。${sch.rows.some(r => r.t.at) ? '自動更新匯入的子任務會變成手動排程。' : ''}${miss.length ? `自訂欄位最多 30 個，不會帶入：${miss.map(c => esc(c.n)).join('、')}。` : ''}</p>
-    <p id="mm" role="status"></p>` + acts('下載 .xml'), () => { go(); return false; });
-  const b = $('dlg').querySelector('.act .pri'); b.disabled = !sch.rows.length; if (!sch.rows.length) $('mm').textContent = '這個專案還沒有任務。';
-  const xml = () => toProject(Sched, sch, F, x.map(c => ({ n: c.n, get: r => c.t === 'check' ? (r.t.x?.[c.x] ? '是' : '') : text(r, c) })));
-  async function go() {
-    b.disabled = true; const m = $('mm');
-    try { m.textContent = await saveFile(new Blob([xml()], { type: 'application/xml' }), fileName('xml')); } catch (e) { console.error(e); m.textContent = '沒有下載，可以再按一次。'; }
-    b.disabled = false;
-  }
+async function projectFile() { // 全部任務都匯出，不受收合與篩選影響
+  if (!sch.rows.length) return toast('這個專案還沒有任務。');
+  const x = cols(true).filter(c => c.x), miss = x.slice(30).map(c => c.n);
+  try {
+    const xml = toProject(Sched, sch, F, x.map(c => ({ n: c.n, get: r => c.t === 'check' ? (r.t.x?.[c.x] ? '是' : '') : text(r, c) })));
+    const m = await saveFile(new Blob([xml], { type: 'application/xml' }), fileName('xml'));
+    toast(m + (miss.length ? `。自訂欄位最多 30 個，沒有帶入：${miss.join('、')}` : ''));
+  } catch (e) { console.error(e); toast('沒有下載，可以再按一次。'); }
 }
 function outDialog(paperOut) {
   const list = visible(), all = cols(), t = totals([[pid, { sum: null }]]), top = sch.rows.filter(r => r.par === null), w = top.reduce((a, r) => a + r.w, 0);
@@ -1324,7 +1330,7 @@ $('nf').onsubmit = async e => {
   if (fails > n) return;
   $('nfname').value = ''; M.set(id, d); location.hash = to(g ? 'p' : 'f', id);
 };
-$('nimp').onclick = () => fileDialog('p');
+$('nimp').onclick = e => { const b = e.currentTarget, o = from === b; hide(); if (!o) { const q = b.getBoundingClientRect(); popup('in', q.left, q.bottom + 4, b); } };
 $('slist').onclick = e => {
   const q = e.target.dataset.quit; if (!q) return;
   const [w, f] = q.split('/'), s = spaces.get(w), n = s.folders.size, all = s.sp.role === 'admin';

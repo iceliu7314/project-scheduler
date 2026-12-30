@@ -173,11 +173,11 @@ dialog .sws input[type=radio]{position:absolute;opacity:0;width:1px;height:1px;m
 #cx .sw{width:32px;height:32px;padding:0;border:1px solid #0003}#cx .sws .df{height:32px}#cx [aria-pressed=true]{outline:3px solid var(--act);outline-offset:1px}#cx .bi [aria-pressed=true]{background:var(--sel);outline-width:2px}
 #cx button:disabled{opacity:.45;cursor:default}#cx .pk{display:flex;align-items:center;gap:6px;padding-left:4px;border-radius:4px}#cx .pk.on{outline:3px solid var(--act);outline-offset:1px}#cx .kid{display:flex;align-items:center;gap:8px;margin-top:12px}#cx .kid input{width:18px;height:18px}
 .nlh .r{border-bottom:0}.nlv .c{border-right-color:transparent}
-.steps{margin:8px 0;padding-inline-start:22px}.steps li{margin:4px 0}
 #prn{display:none}
 @media print{html:has(#prn),body:has(#prn){display:block;width:auto;height:auto;min-height:0;margin:0;padding:0;overflow:visible;background:#fff}body:has(#prn)>*{display:none!important}body>#prn{display:block!important}#prn>div{overflow:hidden;break-after:page;break-inside:avoid}#prn>div:last-child{break-after:auto}#prn img{display:block}}
 body.ro .edb{display:none}
 #iv{overflow:auto;padding:20px;display:grid;gap:14px;align-content:start}#iv .it{max-height:none;margin:0}#iv #im .it{overflow-x:auto}#iv th{position:static;white-space:nowrap}#iv td{vertical-align:top}#iv tr.s td{font-weight:600}
-#it{font:13px Inter,monospace;white-space:pre;width:100%}#im{display:grid;gap:8px}#im select{height:32px;min-width:104px}#im td{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#im{display:grid;gap:8px}#im select{height:32px;min-width:104px}#im td{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tip{margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:4px;background:var(--pale);font-size:14px}.tip.bad{background:#fff}.tip ul{margin:6px 0 0;padding-inline-start:20px}.tip summary{cursor:pointer;font-weight:600}
 .side input[type=file]{width:100%;height:auto;padding:8px;font-size:13px}label.ck{display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0 0}
+#i4:has([name=iw][value="0"]:checked) .ck{display:none}
