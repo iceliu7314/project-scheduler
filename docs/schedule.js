@@ -130,11 +130,21 @@ const Sched = (() => {
   }
 
   // 要徑：從最晚完成的任務沿著「決定開始時間的引線」往回找；其中任一個延後，專案完成日就會延後
-  function critical({ rows, by }) {
+  // multi：多重要徑，和 MS Project 的「計算多重要徑」實測相同：每個「完成後沒有人接」的任務，各自往回找一條。
+  // 只用開始端牽後續（SS、SF）也算沒人接；自己沒有後續、但上層摘要有的，以摘要為準（摘要沒人接時，只算裡面最晚完成的）
+  function critical({ rows, by }, multi = false) {
     const on = new Set(), links = new Set(), leaf = rows.filter(r => !r.sum && r.drv), last = Math.max(...leaf.map(r => r.E)), todo = leaf.filter(r => r.E === last).map(r => [r, true]);
+    if (multi) {
+      const next = new Map(); // id → 完成端有沒有後續
+      for (const r of rows) for (const l of r.t.preds || []) if (by.has(l.id)) next.set(l.id, next.get(l.id) || (l.type || 'FS')[0] === 'F');
+      for (const r of leaf) {
+        let a = r; while (a && !next.has(a.id)) a = by.get(a.par); // 自己或最近的上層，誰有後續就看誰
+        if (!a || (!next.get(a.id) && a.E === r.E)) todo.push([r, true]);
+      }
+    }
     while (todo.length) {
       const [r, fin] = todo.pop(); if (!r?.ok) continue;
-      if (r.sum) { for (const k of r.kids) { const c = by.get(k); if (fin ? c.E === r.E : c.S === r.S) todo.push([c, fin]); } continue; }
+      if (r.sum) { if (fin) for (const k of r.kids) { const c = by.get(k); if (c.E === r.E) todo.push([c, true]); } continue; } // 從摘要的開始端牽出去的，Project 不往子任務找
       if (on.has(r.id)) continue;
       on.add(r.id);
       for (const l of r.drv) { links.add(l.id + '>' + l.to); todo.push([by.get(l.id), l.fin]); }

@@ -38,6 +38,11 @@ let seed=7;const rnd=n=>(seed=seed*48271%2147483647)%n;
 for(let z=0;z<300;z++){const o={},n=9;for(let i=0;i<n;i++){const l=[];for(let q=0;q<2;q++)if(i&&rnd(3))l.push(p('t'+rnd(i)));o['t'+i]={dur:1+rnd(8)/2,parent:i>5?'s':null,preds:[...new Map(l.map(x=>[x.id,x])).values()]}}
 o.s={dur:1,preds:rnd(2)?[p('t'+rnd(3))]:[]};const r=go(o,H).r,c=S.critical(r).on,e=ends(r);
 for(let i=0;i<n;i++){const k='t'+i,x=ends(go({...o,[k]:{...o[k],dur:o[k].dur+.5}},H).r)>e;A.equal(c.has(k),x,z+k)}}
+// 多重要徑：沒有後續的任務各自一條；上層摘要有後續就不算
+g=go({a:{dur:2},b:{dur:5,preds:[p('a')]},c:{dur:1},d:{dur:3,preds:[p('c')]},e:{dur:1,preds:[p('c')]},s:{},t:{parent:'s',dur:2},u:{parent:'s',dur:1},v:{dur:1,preds:[p('s')]}});
+A.equal([...S.critical(g.r).on].sort().join(''),'ab');A.equal([...S.critical(g.r,true).on].sort().join(''),'abcdetv');A(S.critical(g.r,true).links.has('c>e'));
+g=go({a:{dur:2},b:{dur:9,preds:[p('a','SS',1)],start:'2027-01-11'}});A.equal([...S.critical(g.r).on].join(''),'b');A.equal([...S.critical(g.r,true).on].sort().join(''),'ab');
+g=go({s:{},a:{parent:'s',dur:2},b:{parent:'s',dur:4},c:{dur:9,preds:[p('s','SS',1)],start:'2027-01-18'}});A.equal([...S.critical(g.r,true).on].sort().join(''),'bc');
 // WBS 碼
 g=go({a:{},b:{parent:'a'},c:{parent:'a'},d:{parent:'c'},e:{parent:'c'},f:{},h:{parent:'f'}});A.equal(g.r.rows.map(r=>r.id+r.wbs).join(' '),'a1 b1.1 c1.2 d1.2.1 e1.2.2 f2 h2.1');
 console.log('排程測試全部通過');

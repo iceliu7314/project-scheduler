@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261230080153';
-import { toProject } from './msproject.js?v=20261230080153';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261230080153';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261230080153';
-import { copyTasks, span, uses } from './link.js?v=20261230080153';
-import { Store } from './store.js?v=20261230080153';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231054426';
+import { toProject } from './msproject.js?v=20261231054426';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231054426';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261231054426';
+import { copyTasks, span, uses } from './link.js?v=20261231054426';
+import { Store } from './store.js?v=20261231054426';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -22,7 +22,7 @@ let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = f
 let undo = [], redo = [], flash = new Set();
 let view = store.get('view', innerWidth < 600 ? 'grid' : 'both'), zoom = store.get('zoom', 'd');
 let widths = store.get('w', {}), closed = new Set();
-const G = { crit: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, lh: true, lv: true, row: true, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
+const G = { crit: false, multi: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, lh: true, lv: true, row: true, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
 const md = n => show(n).slice(5).replace(/^0/, '').replace('/0', '/');
 const when = r => { const a = md(r.ds) + (G.half ? ' ' + r.sp : ''), b = md(r.de) + (G.half ? ' ' + r.ep : ''); return r.ms || a === b ? a : r.ds === r.de ? `${a}–${r.ep}` : `${a} – ${b}`; };
 if (innerWidth < 600 && view === 'both') view = 'grid';
@@ -1000,7 +1000,7 @@ const MENUS = {
   proj: [['cal', '行事曆與工期'], ['imp', '匯入子任務'], ['style', '整體字體與顏色']],
   in: [['inp', '.xml 檔案'], ['inx', 'Excel 表格'], ['ind', 'PDF']],
   out: [['print', '列印'], ['pdf', 'PDF'], ['mpp', 'MS Project（.xml）']],
-  gantt: [['g-crit', '要徑線'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
+  gantt: [['g-crit', '要徑線'], ['g-multi', '多重要徑'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
   grid: [['g-wbs', 'WBS 碼欄位'], ['g-pct', '進度欄位'], null, ['g-lh', '橫格線'], ['g-lv', '直格線'], null, ['lock', '鎖定欄位']],
   row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']]
 };
@@ -1012,7 +1012,8 @@ function popup(name, x, y, btn) {
   menu.querySelector('button').focus({ preventScroll: true });
 }
 function setG(k) { // 甘特圖顯示選項：記在自己的瀏覽器
-  G[k] = !G[k]; store.set('gopt', G); menu.querySelector(`[data-m="g-${k}"]`)?.setAttribute('aria-checked', G[k]);
+  G[k] = !G[k]; if (k === 'multi' && G.multi) G.crit = true; if (k === 'crit' && !G.crit) G.multi = false; // 多重要徑要和要徑線一起開
+  store.set('gopt', G); menu.querySelectorAll('[data-m^="g-"]').forEach(b => b.setAttribute('aria-checked', G[b.dataset.m.slice(2)]));
   const col = k === 'pct' || k === 'wbs', line = k === 'lh' || k === 'lv';
   if (col && !G[k]) { flt.delete(k); if (cur?.col === k) cur.col = 'name'; }
   if ((col || line) && view === 'gantt' && (line || G[k])) setView(innerWidth < 600 ? 'grid' : 'both');
@@ -1138,7 +1139,7 @@ function wire(p, s, ty, y1, y2, rh = RH, k = 1) {
 function gantt() {
   const tall = G.half && zoom === 'd'; HH = tall ? 66 : 48; $('split').style.setProperty('--hh', HH + 'px');
   if (!pid || !F || view === 'grid' || drag) return;
-  const cal = sch.cal, crit = G.crit && sch.rows.length ? Sched.critical(sch) : null;
+  const cal = sch.cal, crit = G.crit && sch.rows.length ? Sched.critical(sch, G.multi) : null;
   const cs = $('cs'), old = org, opx = px, td = Sched.today();
   px = { d: tall ? 44 : 28, w: 10, m: 3.4 }[zoom];
   let lo = sch.rows.length ? Infinity : Sched.toN(F.start) ?? td, hi = sch.rows.length ? -Infinity : lo;
@@ -1239,7 +1240,7 @@ function outDialog(paperOut) {
   const range = top.length ? `${show(Math.min(...top.map(r => r.ds)))} – ${show(Math.max(...top.map(r => r.de)))}` : t.range, by = new Map(sch.by), cal = sch.cal, name = F.name;
   const d = {
     style: F.style, title: name, sub: `${folders.get(F.folder)?.name || ''}　${range}`, prog: `　進度 ${w ? Math.round(top.reduce((a, r) => a + r.wp, 0) / w) : 0}%`, date: show(Sched.today()), today: Sched.today(),
-    rows: list, cols: all, cal, box, wire, when, crit: sch.rows.length ? Sched.critical(sch) : null,
+    rows: list, cols: all, cal, box, wire, when, crit: sch.rows.length ? Sched.critical(sch, G.multi) : null,
     text: (r, c) => c.t === 'check' ? (r.t.x?.[c.x] ? '✓' : '') : c.k === 'preds' ? Sched.fmtPreds(r.t, by) : (c.k === 'name' && r.mk && !r.sum ? '◆ ' : '') + String(text(r, c))
   };
   const o = { mode: view, paper: store.get('paper', 'A4'), portrait: false, keys: new Set(), crit: G.crit, time: G.time, hol: G.hol, now: G.now, lh: G.lh, lv: G.lv, row: G.row, head: store.get('phead', true) };
