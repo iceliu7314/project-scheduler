@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231054426';
-import { toProject } from './msproject.js?v=20261231054426';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231054426';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261231054426';
-import { copyTasks, span, uses } from './link.js?v=20261231054426';
-import { Store } from './store.js?v=20261231054426';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231062710';
+import { toProject } from './msproject.js?v=20261231062710';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231062710';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261231062710';
+import { copyTasks, span, uses } from './link.js?v=20261231062710';
+import { Store } from './store.js?v=20261231062710';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -1243,34 +1243,53 @@ function outDialog(paperOut) {
     rows: list, cols: all, cal, box, wire, when, crit: sch.rows.length ? Sched.critical(sch, G.multi) : null,
     text: (r, c) => c.t === 'check' ? (r.t.x?.[c.x] ? '✓' : '') : c.k === 'preds' ? Sched.fmtPreds(r.t, by) : (c.k === 'name' && r.mk && !r.sum ? '◆ ' : '') + String(text(r, c))
   };
-  const o = { mode: view, paper: store.get('paper', 'A4'), portrait: false, keys: new Set(), crit: G.crit, time: G.time, hol: G.hol, now: G.now, lh: G.lh, lv: G.lv, row: G.row, head: store.get('phead', true) };
+  const o = { mode: view, paper: store.get('paper', 'A4'), portrait: false, keys: new Set(), crit: G.crit, time: G.time, hol: G.hol, now: G.now, lh: G.lh, lv: G.lv, row: G.row, head: store.get('phead', true), from: null, to: null };
+  const sums = sch.rows.filter(r => r.sum), last = r => { let i = sch.rows.indexOf(r); while (sch.rows[i + 1]?.lv > r.lv) i++; return sch.rows[i].n; }, iso = n => Sched.toS(n);
+  const pickSum = (id, n, all) => `<select id="${id}" aria-label="${n}"><option value="">${all}</option><option value="*" hidden>自訂</option>${sums.map(r => `<option value="${esc(r.id)}">${'\u3000'.repeat(r.lv)}${r.n}. ${esc(r.t.name)}</option>`).join('')}</select>`;
+  const tick = (k, n, on = o[k]) => `<label><input type="checkbox" data-g="${k}"${on ? ' checked' : ''}>${n}</label>`;
   const radio = (n, L, v) => `<div class="opt" role="radiogroup" aria-label="${n}">${L.map(([k, l]) => `<label><input type="radio" name="${n}" value="${k}"${k === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
   dialog(`<div class="pdf"><div class="side"><h2>${paperOut ? '列印' : '匯出 PDF'}</h2><h3>內容</h3>${radio('內容', [['grid', '表格'], ['both', '表格＋甘特圖'], ['gantt', '甘特圖']], o.mode)}
-    <h3>紙張</h3>${radio('紙張', [['A4', 'A4'], ['A3', 'A3']], o.paper)}${radio('方向', [['l', '橫向'], ['p', '直向']], 'l')}
-    <div id="pc"><h3>表格欄位</h3><div class="cks">${all.map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></div>
-    <h3>頁面最上面</h3><div class="cks"><label><input type="checkbox" data-g="head"${o.head ? ' checked' : ''}>整體進度</label></div>
-    <h3>表格格線</h3><div class="cks">${[['lh', '橫格線'], ['lv', '直格線']].map(([k, n]) => `<label><input type="checkbox" data-g="${k}"${o[k] ? ' checked' : ''}>${n}</label>`).join('')}</div>
-    <div id="pq"><h3>甘特圖標示</h3><div class="cks">${[['crit', '要徑線'], ['time', '時間'], ['hol', '假日線'], ['now', '本日線'], ['row', '每列分隔線']].map(([k, n]) => `<label><input type="checkbox" data-g="${k}"${o[k] ? ' checked' : ''}>${n}</label>`).join('')}</div></div>
+    <h3>紙張</h3><div class="two">${radio('紙張', [['A4', 'A4'], ['A3', 'A3']], o.paper)}${radio('方向', [['l', '橫向'], ['p', '直向']], 'l')}</div>
+    <h3>輸出列</h3>${pickSum('or', '依摘要任務選擇輸出列', '全部')}<div class="two"><input id="r0" type="number" min="1" placeholder="第幾列" aria-label="從第幾列"><i>到</i><input id="r1" type="number" min="1" placeholder="第幾列" aria-label="到第幾列"></div>
+    <div id="pq"><h3>甘特圖日期</h3>${pickSum('od', '依摘要任務選擇日期', '全部')}<div class="two"><input id="d0" type="date" aria-label="開始日期"><i>到</i><input id="d1" type="date" aria-label="結束日期"></div></div>
+    <details class="fold" id="pc"><summary>表格欄位</summary><div class="cks">${all.map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></details>
+    <details class="fold"><summary>顯示項目</summary><div class="cks">${tick('head', '整體進度')}${tick('grid', '格線', o.lh || o.lv || o.row)}<span id="pg">${[['crit', '要徑線'], ['time', '時間'], ['hol', '假日線'], ['now', '本日線']].map(x => tick(...x)).join('')}</span></div></details>
     ${flt.size ? '<p class="mut">目前有篩選，只印出符合條件的任務。</p>' : list.length < sch.rows.length ? '<p class="mut">收合起來的子任務不會印出。</p>' : ''}
-    <p id="pm" role="status"></p><div class="act"><button value="x" formnovalidate>關閉</button><button class="pri" value="ok">${paperOut ? '列印' : '下載 PDF'}</button></div></div>
+    <div class="act"><p id="pm" role="status"></p><button value="x" formnovalidate>關閉</button><button class="pri" value="ok">${paperOut ? '列印' : '下載 PDF'}</button></div></div>
     <div id="pv" tabindex="0" aria-label="預覽"></div></div>`, () => { if (!busy) paperOut ? print() : save(); return false; });
   const dlg = $('dlg'), form = dlg.firstChild; dlg.classList.add('wide');
   let pages = [], urls = [], busy = false, closed = false;
   const drop = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; };
   dlg.addEventListener('close', () => { closed = true; dlg.classList.remove('wide'); drop(); $('prn')?.remove(); }, { once: true });
+  const ends = () => { // 讀取輸出列與日期；填錯就回傳要給使用者看的話
+    const v = k => $(k).value, r0 = +v('r0') || 1, r1 = +v('r1') || Infinity, D = k => Sched.toN(v(k)), bad = n => n !== null && (n < 10957 || n > 47846); // 2000–2100 年
+    o.from = D('d0'); o.to = D('d1'); o.part = !!(v('r0') || v('r1')); d.rows = list.filter(r => r.n >= r0 && r.n <= r1);
+    if (r0 > r1) return '輸出列的開始不能大於結束。';
+    if (r0 > Math.max(1, sch.rows.length)) return `這個專案只有 ${sch.rows.length} 列。`;
+    if (o.mode !== 'grid' && (bad(o.from) || bad(o.to))) return '日期的年份不對，請重新輸入。';
+    return o.mode !== 'grid' && o.from !== null && o.to !== null && o.from > o.to ? '結束日期不能早於開始日期。' : '';
+  };
   const draw = () => {
+    const err = ends(); $('pc').hidden = o.mode === 'gantt'; $('pq').hidden = $('pg').hidden = o.mode === 'grid';
+    if (!busy) form.querySelector('.act .pri').disabled = !!err; $('pm').classList.toggle('err', !!err); if (err) return $('pm').textContent = err;
     drop(); pages = makePages(d, o); urls = pages.map(svgUrl);
-    $('pc').hidden = o.mode === 'gantt'; $('pq').hidden = o.mode === 'grid'; $('pm').textContent = `共 ${pages.length} 頁`;
+    $('pm').textContent = `共 ${pages.length} 頁`;
     $('pv').innerHTML = urls.map((u, i) => `<img src="${u}" alt="第 ${i + 1} 頁預覽" width="${pages[i].mw}" height="${pages[i].mh}">`).join(''); $('pv').scrollTop = 0;
   };
   const preset = () => { o.keys = new Set(o.mode === 'both' ? ['n', 'wbs', 'name', 'dur', 'start', 'end'] : all.map(c => c.k)); form.querySelectorAll('#pc input').forEach(i => { i.checked = o.keys.has(i.value); }); };
   form.onchange = e => {
     const { name: n, value: v, type } = e.target;
-    if (e.target.dataset.g) { o[e.target.dataset.g] = e.target.checked; if (e.target.dataset.g === 'head') store.set('phead', o.head); }
+    const id = e.target.id, r = sch.by.get(v);
+    if (id === 'or') { $('r0').value = r ? r.n : ''; $('r1').value = r ? last(r) : ''; }
+    else if (id === 'od') { $('d0').value = r ? iso(r.ds) : ''; $('d1').value = r ? iso(r.de) : ''; }
+    else if (/^[rd][01]$/.test(id)) { const k = id[0]; $(k === 'r' ? 'or' : 'od').value = $(k + 0).value || $(k + 1).value ? '*' : ''; }
+    else if (e.target.dataset.g === 'grid') o.lh = o.lv = o.row = e.target.checked;
+    else if (e.target.dataset.g) { o[e.target.dataset.g] = e.target.checked; if (e.target.dataset.g === 'head') store.set('phead', o.head); }
     else if (type === 'checkbox') { e.target.checked ? o.keys.add(v) : o.keys.delete(v); if (!o.keys.size) { o.keys.add(v); e.target.checked = true; toast('至少要保留一個欄位。'); } }
     else if (n === '內容') { o.mode = v; preset(); } else if (n === '紙張') { o.paper = v; store.set('paper', v); } else o.portrait = v === 'p';
     draw();
   };
+  form.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('.two input')) { e.preventDefault(); e.target.blur(); e.target.focus(); } }; // 按 Enter 只更新預覽，不直接下載
   async function print() { // 只印預覽的那幾頁；紙張大小跟著選項
     $('prn')?.remove(); let went = false; const { mw, mh } = pages[0], q = document.createElement('div'); q.id = 'prn';
     q.innerHTML = `<style>@page{size:${mw}mm ${mh}mm;margin:0}</style>` + urls.map(u => `<div style="width:${mw}mm;height:${mh - .3}mm"><img src="${u}" alt="" style="width:${mw}mm"></div>`).join('');

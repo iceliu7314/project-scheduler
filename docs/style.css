@@ -108,17 +108,19 @@ dialog input[type=checkbox]{width:20px;height:20px;vertical-align:-4px;margin-ri
 kbd{font:13px Inter,sans-serif;color:var(--mut)}
 #bar [aria-expanded=true]{background:var(--sel)}
 dialog.wide{width:min(1200px,calc(100vw - 32px));height:min(860px,calc(100dvh - 32px));max-width:none;max-height:none;padding:0;overflow:hidden}
-.wide form,.pdf{height:100%}.pdf{display:grid;grid-template-columns:270px minmax(0,1fr)}
+.wide form,.pdf{height:100%}.pdf{display:grid;grid-template-columns:300px minmax(0,1fr)}
 .side{padding:20px;overflow:auto;border-right:1px solid var(--line)}.side h3{margin:16px 0 6px;font-size:14px}
 .opt{display:flex;margin-bottom:6px}.opt label{flex:auto;margin:0;cursor:pointer}
 dialog .opt input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
 .opt span{display:block;padding:7px 6px;border:1px solid var(--line);margin-right:-1px;text-align:center;font-size:14px;white-space:nowrap}
 .opt :checked+span{background:var(--pri);border-color:var(--pri);color:#fff}.opt :focus-visible+span{outline:2px solid var(--act);outline-offset:2px}
 .cks{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.cks label{margin:0;padding:4px 0;font-weight:400;overflow-wrap:anywhere}
+.two{display:flex;gap:8px;align-items:center}.two .opt{flex:1}.two i{flex:none;font-style:normal;font-size:14px}.side select,.two input:not([type=radio]){min-height:38px;padding:6px 8px;font-size:14px;margin:0 0 6px}.two input:not([type=radio]){flex:1;width:0;min-width:0;border:1px solid var(--mut);border-radius:4px;background:var(--bg)}.two input[type=date]{padding:6px 4px;font-size:13px}
+.fold{border-top:1px solid var(--line);margin-top:12px}.fold+.fold{margin-top:0}.fold summary{cursor:pointer;padding:11px 0;font-size:14px;font-weight:600}.fold .cks{padding-bottom:12px}
 .side p{margin:12px 0 0;font-size:14px;overflow-wrap:anywhere}
 #pv{overflow:auto;padding:20px;background:#eceeec;display:grid;gap:18px;align-content:start}
 #pv img{display:block;width:100%;height:auto;background:#fff;box-shadow:0 1px 6px #0003}
-@media(max-width:700px){.pdf{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{max-height:52dvh;border-right:0;border-bottom:1px solid var(--line);padding:14px}#pv{padding:12px}}
+@media(max-width:700px){.side select,.two input:not([type=radio]),.two input[type=date]{font-size:16px}.pdf{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{max-height:52dvh;border-right:0;border-bottom:1px solid var(--line);padding:14px}#pv{padding:12px}}
 #title{min-width:0}#top button,#top #sync{flex:none;white-space:nowrap}
 .side .act{position:sticky;bottom:-20px;background:var(--bg);padding:10px 0 20px;margin-bottom:-20px}
 @media(max-width:700px){.side .act{bottom:-14px;padding-bottom:12px;margin-bottom:-14px}}
@@ -184,3 +186,4 @@ body.ro .edb{display:none}
 .dz input[type=file]{border-style:dashed;padding:18px 8px}
 .dropin .dz input[type=file]{background:var(--sel);border:2px solid var(--act)}.dropin dialog.wide{outline:3px dashed var(--act);outline-offset:-6px}
 .dropin:not(:has(dialog[open]))::after{content:'放開即可匯入';position:fixed;inset:8px;z-index:99;display:grid;place-items:center;border:3px dashed var(--act);border-radius:8px;background:rgba(233,246,236,.88);color:var(--deep);font-size:24px;font-weight:600;pointer-events:none}
+#pg{display:contents}.fold[hidden]+.fold{margin-top:12px}.side .act{flex-wrap:wrap}.side .act p{flex:1 0 100%;margin:0}.side .err{color:#b3261e;font-weight:600}

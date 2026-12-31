@@ -40,9 +40,10 @@ export function makePages(d, o) {
   const gantt = o.mode !== 'grid', tag = r => r.t.name + (o.time ? '　' + d.when(r) : '');
   let lo = Math.min(...d.rows.map(r => r.ds)), hi = Math.max(...d.rows.map(r => r.de)) + 1;
   if (!d.rows.length) { lo = d.today; hi = lo + 28; }
-  const pad = Math.max(1, Math.ceil((hi - lo) * .03)); lo -= 2; hi += pad; if (hi - lo < 14) hi = lo + 14;
+  const pad = Math.max(1, Math.ceil((hi - lo) * .03)); const own = o.from != null || o.to != null; // 使用者自己指定的日期區間（含頭尾兩天），沒填的那一端照任務自動決定
+  lo = o.from ?? lo - 2; hi = o.to != null ? o.to + 1 : hi + pad; if (hi - lo < 14 && (o.from == null || o.to == null)) o.to != null ? lo = hi - 14 : hi = lo + 14;
   // 右側留位置給最後的任務名稱
-  const tail = gantt ? Math.min(gw * .25, Math.max(0, ...d.rows.map(r => wide(tag(r), fs)))) : 0, u = gantt ? (gw - tail) / (hi - lo) : 1; hi += Math.floor(tail / u);
+  const tail = gantt && o.to == null ? Math.min(gw * .25, Math.max(0, ...d.rows.map(r => wide(tag(r), fs)))) : 0, u = gantt ? (gw - tail) / (hi - lo) : 1; hi += Math.floor(tail / u);
   const X = x => gx + (x - lo) * u;
   let bg = '', top = '', shades = '';
   if (gantt) {
@@ -68,12 +69,13 @@ export function makePages(d, o) {
   const wires = !gantt ? '' : d.rows.flatMap((r, i) => (r.t.preds || []).filter(l => at.has(l.id)).map(l => [l, hot && hot.links.has(l.id + '>' + r.id)]).map(([l, c]) => `<path d="${d.wire(box(d.rows[at.get(l.id)]), box(r), l.type || 'FS', mid(at.get(l.id)), mid(i), rh, g)}" fill="none" stroke="${c ? C.crit : C.wire}" stroke-width="${c ? 1.4 : .9}" marker-end="url(#a${c ? 'c' : ''})"/>`)).join('');
   for (let p = 0; p < n; p++) {
     const part = d.rows.slice(p * per, (p + 1) * per), H = part.length * rh, y0 = p * per * rh;
-    let s = txt(0, 17, cut(d.title, W * .7, 18, true), 18, { bold: true }) + txt(0, 35, cut(d.sub + (o.head === false ? '' : d.prog || ''), W * .7, 11), 11, { fill: C.mut }) + txt(W, 17, d.date, 11, { fill: C.mut, anchor: 'end' });
+    let bars = '', s = txt(0, 17, cut(d.title, W * .7, 18, true), 18, { bold: true }) + txt(0, 35, cut(d.sub + (o.head === false ? '' : d.prog || ''), W * .7, 11), 11, { fill: C.mut }) + txt(W, 17, d.date, 11, { fill: C.mut, anchor: 'end' });
     s += `<g transform="translate(0 ${TOP})"><rect width="${W}" height="${hh}" fill="${C.head}"/>`;
     let x = 0;
     cols.forEach((c, i) => { s += txt(x + 5, hh / 2 + fs * .36, cut(c.n, w[i] - 8, fs, true), fs, { bold: true }); x += w[i]; });
     s += top + `<g transform="translate(0 ${hh})">`;
-    if (gantt) s += `<svg x="0" y="0" width="${W}" height="${H}" overflow="hidden">${shades}${bg}<g transform="translate(0 ${-y0})">${wires}</g></svg>`;
+    const clip = `<svg x="${gx}" y="0" width="${gw}" height="${H}" viewBox="${gx} 0 ${gw} ${H}" overflow="hidden">`; // 超出日期區間的部分不畫
+    if (gantt && H) s += `${clip}${shades}${bg}<g transform="translate(0 ${-y0})">${wires}</g></svg>`;
     part.forEach((r, i) => {
       const y = i * rh, base = y + rh / 2 + fs * .36, K = L.get(r.id), st = { bold: K.b, it: K.i, fill: K.c || C.ink }; let x = 0;
       cols.forEach((c, j) => {
@@ -82,16 +84,19 @@ export function makePages(d, o) {
       });
       if (gantt) {
         const b = box(r), bw = b.b - b.a, my = y + rh / 2, h = rh * .5, red = hot && hot.on.has(r.id), name = tag(r), lb = { ...st, bold: K.own && K.b, halo: true }, lw = wide(name, fs, lb.bold);
-        s += r.sum ? `<path d="M${b.a} ${my - h * .4}H${b.b}V${my + h * .5}L${b.b - Math.min(4, bw / 2)} ${my}H${b.a + Math.min(4, bw / 2)}L${b.a} ${my + h * .5}Z" fill="${K.g || C.deep}"/>`
+        bars += r.sum ? `<path d="M${b.a} ${my - h * .4}H${b.b}V${my + h * .5}L${b.b - Math.min(4, bw / 2)} ${my}H${b.a + Math.min(4, bw / 2)}L${b.a} ${my + h * .5}Z" fill="${K.g || C.deep}"/>`
           : r.mk ? `<path d="M${b.c} ${my - 8 * g}l${8 * g} ${8 * g}l${-8 * g} ${8 * g}l${-8 * g} ${-8 * g}Z" fill="${red ? C.crit : K.g || C.deep}"/>`
           : `<rect x="${b.a}" y="${my - h / 2}" width="${bw}" height="${h}" rx="1.5" fill="${red ? C.critbg : K.g || C.bar}"/><rect x="${b.a}" y="${my - h / 2}" width="${bw * r.pct / 100}" height="${h}" rx="1.5" fill="${red ? C.crit : K.dk || C.fill}"/>` + (o.hol ? d.cal.runs(r.x0, r.x1, q => !d.cal.work(q)).filter(([a, z]) => (z - a) * u > 4).map(([a, z]) => `<rect x="${X(a)}" y="${my - h / 2}" width="${(z - a) * u}" height="${h}" fill="${C.off}"/><path d="M${X(a)} ${my}H${X(z)}" stroke="${red ? C.crit : K.dk || C.fill}" stroke-width="1.2" stroke-dasharray="2.5 2"/>`).join('') : '');
-        const lx = b.b + 10;
-        if (o.time || !keys.has('name') || lx + lw < W) s += lx + lw < W ? txt(lx, base, name, fs, lb) : b.a - 10 - lw > gx ? txt(b.a - 10, base, name, fs, { ...lb, anchor: 'end' }) : txt(lx, base, cut(name, W - lx, fs, lb.bold), fs, lb);
+        const va = Math.max(b.a, gx), vb = Math.min(b.b, W), lx = vb + 10;
+        if (vb <= va) ; // 整條都在日期區間外
+        else if (own && lx + lw >= W && va - 10 - lw <= gx && vb - va > W - lx) { if (o.time || !keys.has('name')) bars += txt(va + 5, base, cut(name, vb - va - 10, fs, lb.bold), fs, lb); } // 兩側都放不下就寫在橫條上
+        else if (o.time || !keys.has('name') || lx + lw < W) s += lx + lw < W ? txt(lx, base, name, fs, lb) : va - 10 - lw > gx ? txt(va - 10, base, name, fs, { ...lb, anchor: 'end' }) : txt(lx, base, cut(name, W - lx, fs, lb.bold), fs, lb);
       }
       const l0 = o.lh === false ? TW : 0, l1 = gantt ? (o.row === false ? TW : W) : l0 ? 0 : W; // 表格與甘特圖的橫線分開設定
       if (l1 > l0) s += `<path d="M${l0} ${y + rh}H${l1}" stroke="${C.line}" stroke-width=".6"/>`;
     });
-    if (!d.rows.length) s += txt(5, 20, '這個專案還沒有任務。', 11, { fill: C.mut });
+    if (gantt && H) s += clip + bars + '</svg>';
+    if (!d.rows.length) s += txt(5, 20, o.part ? '這個範圍沒有可輸出的任務。' : '這個專案還沒有任務。', 11, { fill: C.mut });
     s += '</g>'; x = 0;
     for (const [i, c] of w.entries()) { x += c; s += `<path d="M${x} 0V${o.lv === false && !(gantt && i === w.length - 1) ? hh : hh + H}" stroke="${C.line}" stroke-width=".6"/>`; }
     s += `<rect width="${W}" height="${hh + H}" fill="none" stroke="${C.mut}" stroke-width=".7"/></g>` + txt(W, PH - 2 * M, `${p + 1} / ${n}`, 10, { fill: C.mut, anchor: 'end' });
