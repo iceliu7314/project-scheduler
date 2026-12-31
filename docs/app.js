@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231062710';
-import { toProject } from './msproject.js?v=20261231062710';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231062710';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261231062710';
-import { copyTasks, span, uses } from './link.js?v=20261231062710';
-import { Store } from './store.js?v=20261231062710';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231065804';
+import { toProject } from './msproject.js?v=20261231065804';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231065804';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261231065804';
+import { copyTasks, span, uses } from './link.js?v=20261231065804';
+import { Store } from './store.js?v=20261231065804';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -1248,7 +1248,7 @@ function outDialog(paperOut) {
   const pickSum = (id, n, all) => `<select id="${id}" aria-label="${n}"><option value="">${all}</option><option value="*" hidden>自訂</option>${sums.map(r => `<option value="${esc(r.id)}">${'\u3000'.repeat(r.lv)}${r.n}. ${esc(r.t.name)}</option>`).join('')}</select>`;
   const tick = (k, n, on = o[k]) => `<label><input type="checkbox" data-g="${k}"${on ? ' checked' : ''}>${n}</label>`;
   const radio = (n, L, v) => `<div class="opt" role="radiogroup" aria-label="${n}">${L.map(([k, l]) => `<label><input type="radio" name="${n}" value="${k}"${k === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
-  dialog(`<div class="pdf"><div class="side"><h2>${paperOut ? '列印' : '匯出 PDF'}</h2><h3>內容</h3>${radio('內容', [['grid', '表格'], ['both', '表格＋甘特圖'], ['gantt', '甘特圖']], o.mode)}
+  dialog(`<div class="pdf"><div class="side"><h2>${paperOut ? '列印' : '匯出 PDF'}</h2><h3>內容</h3>${radio('內容', [['grid', '表格'], ['gantt', '甘特圖'], ['both', '表格＋甘特圖']], o.mode)}
     <h3>紙張</h3><div class="two">${radio('紙張', [['A4', 'A4'], ['A3', 'A3']], o.paper)}${radio('方向', [['l', '橫向'], ['p', '直向']], 'l')}</div>
     <h3>輸出列</h3>${pickSum('or', '依摘要任務選擇輸出列', '全部')}<div class="two"><input id="r0" type="number" min="1" placeholder="第幾列" aria-label="從第幾列"><i>到</i><input id="r1" type="number" min="1" placeholder="第幾列" aria-label="到第幾列"></div>
     <div id="pq"><h3>甘特圖日期</h3>${pickSum('od', '依摘要任務選擇日期', '全部')}<div class="two"><input id="d0" type="date" aria-label="開始日期"><i>到</i><input id="d1" type="date" aria-label="結束日期"></div></div>

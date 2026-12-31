@@ -1,6 +1,6 @@
 // 與 Firebase 溝通的唯一一層：Google 或匿名登入 + 每日邀請碼 + Firestore 即時同步。
 // 每個環境的資料都在 spaces/{擁有者 uid}/ 底下；Store.at(環境) 回傳的 db 路徑都從那裡算起，可同時使用多個環境。
-import { firebaseConfig } from './firebase-config.js?v=20261231062710';
+import { firebaseConfig } from './firebase-config.js?v=20261231065804';
 const V = 'https://www.gstatic.com/firebasejs/13.5.1/';
 let app, fs, au, auth, dbi, uid;
 
