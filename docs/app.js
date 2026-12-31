@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231095916';
-import { toProject } from './msproject.js?v=20261231095916';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231095916';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261231095916';
-import { copyTasks, span, uses } from './link.js?v=20261231095916';
-import { Store } from './store.js?v=20261231095916';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231101030';
+import { toProject } from './msproject.js?v=20261231101030';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231101030';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261231101030';
+import { copyTasks, span, uses } from './link.js?v=20261231101030';
+import { Store } from './store.js?v=20261231101030';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -1258,7 +1258,7 @@ function outDialog(paperOut) {
     <h3>紙張</h3><div class="two">${radio('紙張', [['A4', 'A4'], ['A3', 'A3']], o.paper)}${radio('方向', [['l', '橫向'], ['p', '直向']], 'l')}</div>
     <h3>輸出列</h3>${pickSum('or', '依摘要任務選擇輸出列', '全部')}<div class="two"><input id="r0" type="number" min="1" placeholder="第幾列" aria-label="從第幾列"><i>到</i><input id="r1" type="number" min="1" placeholder="第幾列" aria-label="到第幾列"></div>
     <div id="pq"><h3>甘特圖日期</h3>${pickSum('od', '依摘要任務選擇日期', '全部')}<div class="two"><input id="d0" type="date" aria-label="開始日期"><i>到</i><input id="d1" type="date" aria-label="結束日期"></div></div>
-    <details class="fold" id="pc"><summary>表格欄位</summary><div class="cks">${all.map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></details>
+    <details class="fold" id="pc"><summary>表格欄位</summary><div class="cks">${all.filter(c => !['name', 'dur', 'start', 'end'].includes(c.k)).map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></details>
     <details class="fold"><summary>顯示項目</summary><div class="cks">${tick('head', '整體進度')}${tick('grid', '格線', o.lh || o.lv || o.row)}<span id="pg">${[['crit', '要徑線'], ['time', '時間'], ['hol', '假日線'], ['now', '本日線']].map(x => tick(...x)).join('')}</span></div></details>
     ${thin() ? '<p class="mut">目前有篩選，只印出符合條件的任務。</p>' : list.length < sch.rows.length ? '<p class="mut">收合起來的子任務不會印出。</p>' : ''}
     <div class="act"><p id="pm" role="status"></p><button value="x" formnovalidate>關閉</button><button class="pri" value="ok">${paperOut ? '列印' : '下載 PDF'}</button></div></div>
@@ -1291,7 +1291,7 @@ function outDialog(paperOut) {
     else if (/^[rd][01]$/.test(id)) { const k = id[0]; $(k === 'r' ? 'or' : 'od').value = $(k + 0).value || $(k + 1).value ? '*' : ''; }
     else if (e.target.dataset.g === 'grid') o.lh = o.lv = o.row = e.target.checked;
     else if (e.target.dataset.g) { o[e.target.dataset.g] = e.target.checked; if (e.target.dataset.g === 'head') store.set('phead', o.head); }
-    else if (type === 'checkbox') { e.target.checked ? o.keys.add(v) : o.keys.delete(v); if (!o.keys.size) { o.keys.add(v); e.target.checked = true; toast('至少要保留一個欄位。'); } }
+    else if (type === 'checkbox') e.target.checked ? o.keys.add(v) : o.keys.delete(v); // 任務名稱、工期、開始、完成固定輸出，不列在這裡
     else if (n === '內容') { o.mode = v; preset(); } else if (n === '紙張') { o.paper = v; store.set('paper', v); } else o.portrait = v === 'p';
     draw();
   };
