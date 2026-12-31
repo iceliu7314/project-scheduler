@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231065804';
-import { toProject } from './msproject.js?v=20261231065804';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231065804';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261231065804';
-import { copyTasks, span, uses } from './link.js?v=20261231065804';
-import { Store } from './store.js?v=20261231065804';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231095916';
+import { toProject } from './msproject.js?v=20261231095916';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231095916';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20261231095916';
+import { copyTasks, span, uses } from './link.js?v=20261231095916';
+import { Store } from './store.js?v=20261231095916';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -22,7 +22,7 @@ let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = f
 let undo = [], redo = [], flash = new Set();
 let view = store.get('view', innerWidth < 600 ? 'grid' : 'both'), zoom = store.get('zoom', 'd');
 let widths = store.get('w', {}), closed = new Set();
-const G = { crit: false, multi: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, lh: true, lv: true, row: true, ...store.get('gopt', {}) }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
+const G = { crit: false, multi: false, only: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, lh: true, lv: true, row: true, ...store.get('gopt', {}), only: false }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
 const md = n => show(n).slice(5).replace(/^0/, '').replace('/0', '/');
 const when = r => { const a = md(r.ds) + (G.half ? ' ' + r.sp : ''), b = md(r.de) + (G.half ? ' ' + r.ep : ''); return r.ms || a === b ? a : r.ds === r.de ? `${a}–${r.ep}` : `${a} – ${b}`; };
 if (innerWidth < 600 && view === 'both') view = 'grid';
@@ -240,7 +240,7 @@ function insert(id, dir, o) {
   if (!at) ord = lastOrd(null);
   else if (dir > 0 && at.sum && !closed.has(id) && !at.t.src) { par = id; ord = ordAfter(id, null, ops); }
   else { par = at.par; const s = sibs(par); ord = ordAfter(par, dir > 0 ? id : s[s.indexOf(id) - 1] ?? null, ops); }
-  ops.push({ op: 'set', id: nid, d: { ...blank('新任務', par, ord), ...o } }); if (flt.size) stay.add(nid);
+  ops.push({ op: 'set', id: nid, d: { ...blank('新任務', par, ord), ...o } }); if (thin()) stay.add(nid);
   if (commit(ops)) { if (view === 'gantt') setView('grid'); pick(nid, 'name'); startEdit(); E?.el.select(); }
 }
 // 把 list 依序搬到 par 底下、排在 before 之前（null 代表最後）；只改位置，不動內容
@@ -251,7 +251,7 @@ function moveTo(list, par, before) {
 }
 function move(dir) {
   const l = picked(); if (!need(l)) return;
-  if (flt.size) return toast('請先清除篩選，再上下移動任務。');
+  if (thin()) return toast(`請先按「${flt.size ? '清除篩選' : '顯示全部'}」，再上下移動任務。`);
   const S = new Set(l);
   each(dir < 0 ? l : l.reverse(), id => {
     const s = sibs(R(id).par), i = s.indexOf(id), o = s[i + dir]; if (!o || S.has(o)) return;
@@ -539,7 +539,7 @@ function impDialog() {
     const ops = [{ op: 'set', id, d: { ...blank(P.name, par, lastOrd(par)), ...(live ? { src: { w, p, n: P.name }, sd: span(Sched, S, P) } : {}) } }];
     for (const [k, d] of copyTasks(Sched, S, P, F, id, live, uid)) ops.push({ op: 'set', id: k, d });
     if (!commit(ops)) return false;
-    if (par) closed.delete(par); if (flt.size) ops.forEach(o => stay.add(o.id));
+    if (par) closed.delete(par); if (thin()) ops.forEach(o => stay.add(o.id));
     if (view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
     pick(id, 'name'); toast(`已匯入「${P.name}」的 ${ops.length - 1} 個任務，可按「復原」取消。`);
   });
@@ -662,7 +662,7 @@ function fileDialog(kind, first) {
       if (pj !== pid || ro) return dlg.close(); const up = $('ip').value || null;
       if (up && !T.has(up)) { $('ie').textContent = '選的任務剛被刪除，請重新選擇。'; return; }
       const ops = [{ op: 'set', id: wid, d: blank(name, up, lastOrd(up)) }, ...[...B.T].map(([id, d]) => ({ op: 'set', id, d }))]; if (Object.keys(B.cols).length) ops.unshift({ op: 'up', id: '@', d: { cols: B.cols } });
-      if (!commit(ops)) return; dlg.close(); if (up) closed.delete(up); if (flt.size) ops.forEach(o => stay.add(o.id)); if (view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
+      if (!commit(ops)) return; dlg.close(); if (up) closed.delete(up); if (thin()) ops.forEach(o => stay.add(o.id)); if (view === 'gantt') setView(innerWidth < 600 ? 'grid' : 'both');
       pick(wid, 'name'); return toast(`已匯入 ${B.ids.length} 個任務，可按「復原」取消。`);
     }
     busy = true; f.querySelectorAll('input,select,textarea,button').forEach(b => { b.disabled = true; });
@@ -692,6 +692,7 @@ addEventListener('drop', e => {
 
 /* ---------- 表格 ---------- */
 let C = [], rows = [];
+const thin = () => flt.size > 0 || G.only; // 有篩選或只顯示要徑：畫面上只有一部分任務
 const flt = new Map(), stay = new Set(); // flt：欄位 → { q, lo, hi, vals }；stay：篩選中新增或改過的任務先留著
 let hits = new Set();
 const NONE = '（空白）';
@@ -708,9 +709,10 @@ function match(r, L) {
 }
 function visible() {
   const L = [...flt].map(([k, f]) => [cdef(k), f]).filter(x => x[0]); hits = new Set();
-  if (!L.length) return unfold();
+  if (!L.length && !G.only) return unfold();
+  const crit = G.only && sch.rows.length ? Sched.critical(sch, G.multi).on : null;
   const keep = new Set();
-  for (const r of sch.rows) { const m = match(r, L); if (m) hits.add(r.id); if (m || stay.has(r.id)) for (let a = r; a; a = R(a.par)) keep.add(a.id); }
+  for (const r of sch.rows) { const m = (!crit || crit.has(r.id)) && match(r, L); if (m) hits.add(r.id); if (m || stay.has(r.id)) for (let a = r; a; a = R(a.par)) keep.add(a.id); }
   return sch.rows.filter(r => keep.has(r.id)); // 上層摘要一起顯示，才看得出任務在哪裡
 }
 const unfold = () => sch.rows.filter(r => { for (let p = R(r.par); p; p = R(p.par)) if (closed.has(p.id)) return false; return true; });
@@ -725,7 +727,7 @@ function paint() {
   if (!pid || !F) return;
   if (drag) { dirty = true; return; }
   C = cols(); rows = visible(); syncGov(); links();
-  $('fbar').hidden = !flt.size; if (flt.size) $('fbar').firstChild.textContent = `篩選中：${hits.size} 個任務符合（共 ${sch.rows.length} 個）`;
+  $('fbar').hidden = !thin(); $('fbar').querySelector('button').textContent = flt.size ? '清除篩選' : '顯示全部'; if (thin()) $('fbar').firstChild.textContent = !flt.size ? `只顯示要徑：${hits.size} 個任務（共 ${sch.rows.length} 個）` : `篩選中：${hits.size} 個任務符合（共 ${sch.rows.length} 個）`;
   for (const id of sel) if (!T.has(id)) sel.delete(id);
   if (cur && cur.id !== '+' && !T.has(cur.id)) { if (E?.id === cur.id) { stopEdit(); toast('這個任務剛被其他人刪除。'); } cur = null; }
   const tpl = `grid-template-columns:${C.map(c => c.w + 'px').join(' ')}`;
@@ -735,7 +737,7 @@ function paint() {
   $('gh').style = tpl + (ro ? '' : ' 92px');
   const lkd = locked(); $('gb').classList.toggle('nlh', !G.lh); $('gb').classList.toggle('nlv', !G.lv);
   $('gh').innerHTML = C.map((c, i) => `<div class="k-${c.k}" data-c="${c.k}" title="${esc(c.n)}${ro || i < 1 ? '' : lkd.has(c.k) ? '（已鎖定，不能拖動）' : '（拖曳可移動欄位）'}">${c.x && !ro ? `<button class="cn" data-col="${esc(c.x)}">${esc(c.n)}</button>` : `<span class="cn">${esc(c.n)}</span>`}${i ? `<button class="fb${flt.has(c.k) ? ' has' : ''}" data-flt="${esc(c.k)}" aria-label="篩選「${esc(c.n)}」" title="篩選">${FI}</button>` : ''}<i></i></div>`).join('') + (ro ? '' : '<div><button data-col="">＋ 欄位</button></div>');
-  $('gb').innerHTML = rows.map(r => [r, lookOf(r, F.style)]).map(([r, K]) => `<div class="r${K.own ? K.b ? ' fb1' : ' fb0' : ''}${K.i ? ' fi' : ''}${K.c ? ' fc' : ''}${r.sum ? ' sum' : ''}${held(r.t) ? ' syn' : ''}${sel.has(r.id) ? ' on' : ''}${flash.has(r.id) ? ' fl' : ''}${flt.size && !hits.has(r.id) && !stay.has(r.id) ? ' ctx' : ''}" data-id="${esc(r.id)}" style="${tpl}${K.c ? `;--tc:${K.c}` : ''}">` + C.map(c => {
+  $('gb').innerHTML = rows.map(r => [r, lookOf(r, F.style)]).map(([r, K]) => `<div class="r${K.own ? K.b ? ' fb1' : ' fb0' : ''}${K.i ? ' fi' : ''}${K.c ? ' fc' : ''}${r.sum ? ' sum' : ''}${held(r.t) ? ' syn' : ''}${sel.has(r.id) ? ' on' : ''}${flash.has(r.id) ? ' fl' : ''}${thin() && !hits.has(r.id) && !stay.has(r.id) ? ' ctx' : ''}" data-id="${esc(r.id)}" style="${tpl}${K.c ? `;--tc:${K.c}` : ''}">` + C.map(c => {
     const s = text(r, c), is = cur?.id === r.id && cur.col === c.k ? ' cur' : '';
     const auto = r.sum && ['dur', 'start', 'end', 'pct'].includes(c.k) ? ' auto' : '';
     const pin = c.k === 'start' && !r.sum && !r.t.at && r.t.start ? ' pin' : '';
@@ -806,11 +808,12 @@ function see() {
   if (nm && x + C[j].w <= g.clientWidth) { g.scrollLeft = 0; return; }
   if (x - st < g.scrollLeft) g.scrollLeft = x - st; else if (x + C[j].w > g.scrollLeft + g.clientWidth) g.scrollLeft = x + C[j].w - g.clientWidth;
 }
-function pick(id, col, keep) {
+function pick(id, col, keep, still) { // still：在甘特圖上點選，畫面不要跳走
+  const was = cur?.id;
   cur = { id, col: id === '+' ? 'name' : col };
   if (!keep) { sel = new Set(id === '+' ? [] : [id]); anchor = id; }
   if (pid) sch = Sched.run(T, F);
-  paint(); see(); focusCell();
+  paint(); see(); focusCell(); if (!keep && !still && was !== id) follow();
 }
 function startEdit(typed) {
   if (ro || !cur || E) return;
@@ -836,9 +839,9 @@ function endEdit(save) {
 }
 const setX = (id, c, v) => (T.get(id)?.x?.[c.x] ?? null) !== v && commit([{ op: 'up', id, d: { x: { [c.x]: v } } }]);
 function put(id, col, v) {
-  if (id === '+') { if (v) { let l = sch.rows.at(-1); if (l && held(l.t)) l = R(l.t.k); const p = l ? l.par : null; const nid = uid(); if (flt.size) stay.add(nid); commit([{ op: 'set', id: nid, d: blank(v.slice(0, 300), p, lastOrd(p)) }]); } return; }
+  if (id === '+') { if (v) { let l = sch.rows.at(-1); if (l && held(l.t)) l = R(l.t.k); const p = l ? l.par : null; const nid = uid(); if (thin()) stay.add(nid); commit([{ op: 'set', id: nid, d: blank(v.slice(0, 300), p, lastOrd(p)) }]); } return; }
   const r = R(id), c = cdef(col); if (!r || !c) return;
-  if (flt.size) stay.add(id);
+  if (thin()) stay.add(id);
   const up = d => commit([{ op: 'up', id, d }]), num = s => parseFloat(s.normalize('NFKC').replace(/[,\s]/g, ''));
   if (c.x) {
     let x = v || null;
@@ -909,7 +912,7 @@ $('gb').addEventListener('click', e => {
   if (E) { endEdit(true); C = cols(); rows = visible(); }
   if (e.target.closest('.ins')) return insert(id, 1);
   if (e.target.closest('.hf')) { toggleHalf(id, col); return pick(id, col); }
-  if (e.target.closest('.tg') && flt.size) return toast('篩選時會自動展開；清除篩選後可以收合。');
+  if (e.target.closest('.tg') && thin()) return toast(`現在會自動展開；按「${flt.size ? '清除篩選' : '顯示全部'}」後可以收合。`);
   if (e.target.closest('.tg')) { closed.has(id) ? closed.delete(id) : closed.add(id); store.set('c:' + pid, [...closed]); return paint(); }
   if (id !== '+' && !T.has(id)) return;
   if (id !== '+' && (e.shiftKey || e.ctrlKey || e.metaKey)) {
@@ -918,7 +921,7 @@ $('gb').addEventListener('click', e => {
     return pick(id, col === 'n' ? 'name' : col, true);
   }
   if (touch && col === 'n' && id !== '+') { sel.has(id) ? sel.delete(id) : sel.add(id); return pick(id, 'name', true); }
-  pick(id, col === 'n' ? 'name' : col);
+  pick(id, col === 'n' ? 'name' : col); follow(); // 再點同一個任務也會移回來
   if (id === '+' || (same && col !== 'n') || cdef(col)?.t === 'check') startEdit();
 });
 $('gb').addEventListener('dblclick', e => { if (e.target.closest('.c') && !e.target.closest('.tg,.k-n,.hf') && !E && cdef(cur?.col)?.t !== 'check') startEdit(); });
@@ -948,7 +951,7 @@ $('gb').addEventListener('pointerdown', e => {
     last = m;
     if (!list) {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5 || !T.has(id)) return;
-      if (flt.size) return toast('請先清除篩選，再拖曳任務。');
+      if (thin()) return toast(`請先按「${flt.size ? '清除篩選' : '顯示全部'}」，再拖曳任務。`);
       if (E) { endEdit(true); C = cols(); rows = visible(); }
       list = sel.has(id) ? picked() : [id]; drag = { id };
       $('gb').classList.add('moving');
@@ -1000,7 +1003,7 @@ const MENUS = {
   proj: [['cal', '行事曆與工期'], ['imp', '匯入子任務'], ['style', '整體字體與顏色']],
   in: [['inp', '.xml 檔案'], ['inx', 'Excel 表格'], ['ind', 'PDF']],
   out: [['print', '列印'], ['pdf', 'PDF'], ['mpp', 'MS Project（.xml）']],
-  gantt: [['g-crit', '要徑線'], ['g-multi', '多重要徑'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
+  gantt: [['g-crit', '要徑線'], ['g-multi', '多重要徑'], ['g-only', '只顯示要徑'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
   grid: [['g-wbs', 'WBS 碼欄位'], ['g-pct', '進度欄位'], null, ['g-lh', '橫格線'], ['g-lv', '直格線'], null, ['lock', '鎖定欄位']],
   row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']]
 };
@@ -1012,7 +1015,7 @@ function popup(name, x, y, btn) {
   menu.querySelector('button').focus({ preventScroll: true });
 }
 function setG(k) { // 甘特圖顯示選項：記在自己的瀏覽器
-  G[k] = !G[k]; if (k === 'multi' && G.multi) G.crit = true; if (k === 'crit' && !G.crit) G.multi = false; // 多重要徑要和要徑線一起開
+  G[k] = !G[k]; if (k === 'multi' && G.multi) G.crit = true; if (k === 'only') { stay.clear(); if (G.only) G.crit = true; } if (k === 'crit' && !G.crit) G.multi = G.only = false; // 多重要徑、只顯示要徑都要和要徑線一起開
   store.set('gopt', G); menu.querySelectorAll('[data-m^="g-"]').forEach(b => b.setAttribute('aria-checked', G[b.dataset.m.slice(2)]));
   const col = k === 'pct' || k === 'wbs', line = k === 'lh' || k === 'lv';
   if (col && !G[k]) { flt.delete(k); if (cur?.col === k) cur.col = 'name'; }
@@ -1103,7 +1106,7 @@ fx.onclick = e => {
   focusCell();
 };
 fx.onkeydown = e => { if (e.key === 'Escape' || e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); hideF(); focusCell(); } };
-$('fbar').querySelector('button').onclick = () => { flt.clear(); stay.clear(); hideF(); paint(); focusCell(); };
+$('fbar').querySelector('button').onclick = () => { flt.clear(); stay.clear(); G.only = false; hideF(); paint(); focusCell(); };
 addEventListener('pointerdown', e => { if (!fx.hidden && !fx.contains(e.target) && !e.target.closest('[data-flt]')) hideF(); }, true);
 $('gh').addEventListener('pointerdown', e => {
   if (e.target.tagName !== 'I') return;
@@ -1123,6 +1126,9 @@ $('cs').addEventListener('scroll', () => { $('gs').scrollTop = $('cs').scrollTop
 let org = Sched.today() - 14, end = org + 60, px = 28, once = false;
 const X = n => (n - org) * px;
 const goto = n => { $('cs').scrollLeft = X(n) - $('cs').clientWidth / 4; };
+const fol = $('fol').firstChild; fol.checked = store.get('follow', false); // 甘特圖跟隨：選到任務就移到它的開始日
+function follow() { const r = fol.checked && view !== 'grid' && R(cur?.id); if (r) goto(r.ds); }
+fol.onchange = () => { store.set('follow', fol.checked); if (fol.checked && view === 'grid' && innerWidth >= 600) setView('both'); follow(); };
 // x：日期換算位置，u：一天的寬度，k：縮放（匯出 PDF 時用）
 const box = (r, x = X, u = px, k = 1) => r.mk ? { a: x(r.de) + u / 2 - 8 * k, b: x(r.de) + u / 2 + 8 * k, c: x(r.de) + u / 2 } : { a: x(r.x0), b: Math.max(x(r.x0) + 4 * k, x(r.x1)), c: x(r.x0) + 6 * k };
 const tag = r => r.t.name + (G.time ? '　' + when(r) : '');
@@ -1194,7 +1200,7 @@ $('cb').addEventListener('pointerdown', e => {
   const mode = e.target.classList.contains('lk') ? 'link' : e.target.classList.contains('rz') ? 'size' : 'move';
   const u = G.half && zoom === 'd' ? .5 : 1, snap = d => Math.round(d / px / u) * u, x0 = e.clientX, sx = $('cs').scrollLeft; let dx = 0; // 顯示上午下午時以半天為單位拖曳
   const done = () => { drag = null; if (dirty) { dirty = false; } };
-  if (ro || (mode === 'move' && r.sum) || (e.pointerType === 'touch' && !sel.has(id))) { track(e, m => { dx = Math.max(dx, Math.abs(m.clientX - x0)); }, m => { if (dx < 5 && m.type === 'pointerup') pick(id, 'name'); }); return; }
+  if (ro || (mode === 'move' && r.sum) || (e.pointerType === 'touch' && !sel.has(id))) { track(e, m => { dx = Math.max(dx, Math.abs(m.clientX - x0)); }, m => { if (dx < 5 && m.type === 'pointerup') pick(id, 'name', false, true); }); return; }
   e.preventDefault(); drag = { id };
   const svg = $('cb').firstChild, pt = m => { const q = svg.getBoundingClientRect(); return [m.clientX - q.left, m.clientY - q.top]; };
   let tmp;
@@ -1214,7 +1220,7 @@ $('cb').addEventListener('pointerdown', e => {
       if (mode === 'move') setStart(id, days > 0 ? sch.cal.next(from + days) : from + days);
       else commit([{ op: 'up', id, d: { dur: Math.max(u, sch.cal.count(r.S, r.E + days)) } }]);
     }
-    pick(id, 'name');
+    pick(id, 'name', false, true);
   });
 });
 addEventListener('resize', () => { if (innerWidth < 600 && view === 'both') setView('grid'); else draw(); });
@@ -1254,7 +1260,7 @@ function outDialog(paperOut) {
     <div id="pq"><h3>甘特圖日期</h3>${pickSum('od', '依摘要任務選擇日期', '全部')}<div class="two"><input id="d0" type="date" aria-label="開始日期"><i>到</i><input id="d1" type="date" aria-label="結束日期"></div></div>
     <details class="fold" id="pc"><summary>表格欄位</summary><div class="cks">${all.map(c => `<label><input type="checkbox" value="${esc(c.k)}">${esc(c.n)}</label>`).join('')}</div></details>
     <details class="fold"><summary>顯示項目</summary><div class="cks">${tick('head', '整體進度')}${tick('grid', '格線', o.lh || o.lv || o.row)}<span id="pg">${[['crit', '要徑線'], ['time', '時間'], ['hol', '假日線'], ['now', '本日線']].map(x => tick(...x)).join('')}</span></div></details>
-    ${flt.size ? '<p class="mut">目前有篩選，只印出符合條件的任務。</p>' : list.length < sch.rows.length ? '<p class="mut">收合起來的子任務不會印出。</p>' : ''}
+    ${thin() ? '<p class="mut">目前有篩選，只印出符合條件的任務。</p>' : list.length < sch.rows.length ? '<p class="mut">收合起來的子任務不會印出。</p>' : ''}
     <div class="act"><p id="pm" role="status"></p><button value="x" formnovalidate>關閉</button><button class="pri" value="ok">${paperOut ? '列印' : '下載 PDF'}</button></div></div>
     <div id="pv" tabindex="0" aria-label="預覽"></div></div>`, () => { if (!busy) paperOut ? print() : save(); return false; });
   const dlg = $('dlg'), form = dlg.firstChild; dlg.classList.add('wide');
@@ -1431,7 +1437,7 @@ function route() {
     if (E) endEdit(true);
     if (rolling) rollup();
     for (const k of [...subs.keys()]) unsub(k);
-    off?.(); off = null; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null; flt.clear(); stay.clear(); hideF(); hideC(); hide();
+    off?.(); off = null; G.only = false; srv = new Map(); T = new Map(); sch = Sched.run(T, {}); loaded = false; once = false; undo = []; redo = []; sel.clear(); cur = null; F = null; flt.clear(); stay.clear(); hideF(); hideC(); hide();
     use(w); pid = id; closed = new Set(store.get('c:' + id, []));
   }
   if (!m) { // 總覽不必等所有資料到齊
