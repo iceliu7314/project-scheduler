@@ -7,11 +7,11 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a7a4b'/%3E%3Cg fill='%23fff'%3E%3Crect x='6' y='7' width='13' height='4.5' rx='1.5'/%3E%3Crect x='11' y='13.75' width='13' height='4.5' rx='1.5' fill='%23a8dcb6'/%3E%3Crect x='16' y='20.5' width='10' height='4.5' rx='1.5'/%3E%3C/g%3E%3C/svg%3E" sizes="any" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
 <meta name="description" content="多人專案排程：資料夾、專案、任務、前置作業與甘特圖。">
-<meta name="version" content="20261231101030">
+<meta name="version" content="20270101085626">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
-<link rel="stylesheet" href="style.css?v=20261231101030">
+<link rel="stylesheet" href="style.css?v=20270101085626">
 <style id="lks"></style>
 </head>
 <body>
@@ -64,7 +64,7 @@
     <span class="ed"><button data-a="color" id="clr" aria-haspopup="dialog" aria-expanded="false" title="選取任務的字體與甘特圖顏色">顏色 ▾</button><button data-menu="edit" aria-haspopup="menu">編輯任務 ▾</button><button data-menu="proj" aria-haspopup="menu">專案設定 ▾</button></span>
     <span><button data-menu="grid" aria-haspopup="menu">表格顯示 ▾</button><button data-menu="gantt" aria-haspopup="menu">甘特圖顯示 ▾</button><button data-menu="in" class="edb" aria-haspopup="menu">匯入 ▾</button><button data-menu="out" aria-haspopup="menu">匯出 ▾</button><label id="fol" title="點選任務時，甘特圖自動移到它的開始日"><input type="checkbox">甘特圖跟隨</label></span>
     <span class="seg" id="views"><button data-v="grid">表格</button><button data-v="gantt">甘特圖</button><button data-v="both">並排</button></span>
-    <span class="seg" id="zooms"><button data-z="d">日</button><button data-z="w">週</button><button data-z="m">月</button><button data-a="today">今天</button></span>
+    <span><button data-menu="zoom" id="zoomb" aria-haspopup="menu" title="甘特圖的時間刻度">日 ▾</button><button data-a="today">今天</button></span>
   </div>
   <p id="fbar" role="status" hidden><span></span><button type="button">清除篩選</button></p>
   <div id="split">
@@ -92,7 +92,7 @@
 <div id="fx" role="dialog" hidden></div>
 <div id="cx" role="dialog" aria-label="顏色" hidden></div>
 <div id="toast" role="status"></div>
-<script src="schedule.js?v=20261231101030"></script>
-<script type="module" src="app.js?v=20261231101030"></script>
+<script src="schedule.js?v=20270101085626"></script>
+<script type="module" src="app.js?v=20270101085626"></script>
 </body>
 </html>

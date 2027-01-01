@@ -1,9 +1,9 @@
-import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20261231101030';
-import { toProject } from './msproject.js?v=20261231101030';
-import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20261231101030';
-import { readXlsx, readCsv, readPdf } from './files.js?v=20261231101030';
-import { copyTasks, span, uses } from './link.js?v=20261231101030';
-import { Store } from './store.js?v=20261231101030';
+import { makePages, svgUrl, toPdf, FONTS, fontOf, sizeOf, lookOf } from './export.js?v=20270101085626';
+import { toProject } from './msproject.js?v=20270101085626';
+import { readProject, tableModel, guess, build, workdays, decode, isMpp, ROLES } from './import.js?v=20270101085626';
+import { readXlsx, readCsv, readPdf } from './files.js?v=20270101085626';
+import { copyTasks, span, uses } from './link.js?v=20270101085626';
+import { Store } from './store.js?v=20270101085626';
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -21,6 +21,7 @@ let srv = new Map(), T = new Map(), sch = Sched.run(T, {}), loaded = false, off 
 let cur = null, sel = new Set(), anchor = null, E = null, drag = null, dirty = false;
 let undo = [], redo = [], flash = new Set();
 let view = store.get('view', innerWidth < 600 ? 'grid' : 'both'), zoom = store.get('zoom', 'd');
+const ZOOM = { d: ['日', 28], w: ['週', 10], m: ['月', 3.4], q: ['季', 1.2], y: ['年', .35] }; if (!Object.hasOwn(ZOOM, zoom)) zoom = 'd'; // 時間刻度：名稱、一天幾點寬
 let widths = store.get('w', {}), closed = new Set();
 const G = { crit: false, multi: false, only: false, time: false, half: false, hol: true, now: true, pct: false, wbs: true, lh: true, lv: true, row: true, ...store.get('gopt', {}), only: false }; // 甘特圖顯示：要徑、時間、上午下午、假日虛線
 const md = n => show(n).slice(5).replace(/^0/, '').replace('/0', '/');
@@ -778,7 +779,7 @@ function setView(v) {
 }
 function setZoom(z) {
   const left = $('cs').scrollLeft < 2, mid = org + ($('cs').scrollLeft + $('cs').clientWidth / 3) / px;
-  zoom = z; store.set('zoom', z); for (const b of $('zooms').children) b.setAttribute('aria-pressed', b.dataset.z === z);
+  zoom = z; store.set('zoom', z); $('zoomb').textContent = ZOOM[z][0] + ' ▾';
   gantt(); if (pid) $('cs').scrollLeft = left ? 0 : (mid - org) * px - $('cs').clientWidth / 3; // 停在開頭就留在開頭
 }
 
@@ -1003,13 +1004,14 @@ const MENUS = {
   proj: [['cal', '行事曆與工期'], ['imp', '匯入子任務'], ['style', '整體字體與顏色']],
   in: [['inp', '.xml 檔案'], ['inx', 'Excel 表格'], ['ind', 'PDF']],
   out: [['print', '列印'], ['pdf', 'PDF'], ['mpp', 'MS Project（.xml）']],
+  zoom: Object.entries(ZOOM).map(([k, [n]]) => ['z-' + k, n]),
   gantt: [['g-crit', '要徑線'], ['g-multi', '多重要徑'], ['g-only', '只顯示要徑'], ['g-time', '時間（起訖日期）'], ['g-half', '上午／下午'], ['g-hol', '假日線'], ['g-now', '本日線'], ['g-row', '每列分隔線']],
   grid: [['g-wbs', 'WBS 碼欄位'], ['g-pct', '進度欄位'], null, ['g-lh', '橫格線'], ['g-lv', '直格線'], null, ['lock', '鎖定欄位']],
   row: [['above', '在上方插入任務'], ['below', '在下方插入任務', 'Insert'], null, ['milenew', '插入里程碑'], ['mile', '設為里程碑'], null, ['up', '上移'], ['down', '下移'], ['outdent', '升階', 'Alt+Shift+←'], ['indent', '降階', 'Alt+Shift+→'], null, ['fmt', '字體與顏色'], null, ['del', '刪除任務']]
 };
 function popup(name, x, y, btn) {
   const ml = marks().filter(r => !r.sum), un = ml.length && ml.every(r => r.mk);
-  menu.innerHTML = MENUS[name].map(m => m ? `<button ${m[0].startsWith('g-') ? `role="menuitemcheckbox" aria-checked="${G[m[0].slice(2)]}"` : 'role="menuitem"'} data-m="${m[0]}">${m[0] === 'mile' && un ? '取消里程碑' : m[1]}${m[2] ? `<kbd>${m[2]}</kbd>` : ''}</button>` : '<hr>').join('');
+  menu.innerHTML = MENUS[name].map(m => m ? `<button ${m[0].startsWith('g-') ? `role="menuitemcheckbox" aria-checked="${G[m[0].slice(2)]}"` : m[0].startsWith('z-') ? `role="menuitemradio" aria-checked="${m[0].slice(2) === zoom}"` : 'role="menuitem"'} data-m="${m[0]}">${m[0] === 'mile' && un ? '取消里程碑' : m[1]}${m[2] ? `<kbd>${m[2]}</kbd>` : ''}</button>` : '<hr>').join('');
   menu.hidden = false; from = btn || null; from?.setAttribute('aria-expanded', 'true');
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
   menu.querySelector('button').focus({ preventScroll: true });
@@ -1031,7 +1033,7 @@ $('gb').addEventListener('contextmenu', e => {
   if (!T.has(id)) return;
   pick(id, 'name', sel.has(id)); popup('row', e.clientX, e.clientY);
 });
-menu.onclick = e => { const k = e.target.closest('button')?.dataset.m; if (!k) return; if (k.startsWith('g-')) return setG(k.slice(2)); hide(); A[k](); if (!E && !$('dlg').open) focusCell(); };
+menu.onclick = e => { const k = e.target.closest('button')?.dataset.m; if (!k) return; if (k.startsWith('g-')) return setG(k.slice(2)); hide(); if (k.startsWith('z-')) setZoom(k.slice(2)); else A[k](); if (!E && !$('dlg').open) focusCell(); };
 menu.onkeydown = e => {
   const b = [...menu.querySelectorAll('button')], i = b.indexOf(document.activeElement);
   if (e.key === 'Escape' || e.key === 'Tab') { hide(); focusCell(); } else if (e.key === 'ArrowDown') b[(i + 1) % b.length].focus(); else if (e.key === 'ArrowUp') b[(i + b.length - 1) % b.length].focus(); else return;
@@ -1142,32 +1144,44 @@ function wire(p, s, ty, y1, y2, rh = RH, k = 1) {
   if (ty === 'FF') return `M${x1} ${y1}H${Math.max(x1, x2) + 12 * k}V${y2}H${x2 + k}`;
   return `M${x1} ${y1}h${-8 * k}V${mid}H${x2 + 12 * k}V${y2}H${x2 + k}`;
 }
+// 甘特圖從哪天畫起：最早開始日所在的刻度往前空兩格（日、週、月、季、年）
+function lead(n) {
+  if (zoom === 'd') return n - 2;
+  if (zoom === 'w') return n - (Sched.dow(n) + 6) % 7 - 14;
+  const d = new Date(n * 864e5), Y = d.getUTCFullYear(), M = d.getUTCMonth();
+  return (zoom === 'm' ? Date.UTC(Y, M - 2) : zoom === 'q' ? Date.UTC(Y, M - M % 3 - 6) : Date.UTC(Y - 2, 0)) / 864e5;
+}
 function gantt() {
   const tall = G.half && zoom === 'd'; HH = tall ? 66 : 48; $('split').style.setProperty('--hh', HH + 'px');
   if (!pid || !F || view === 'grid' || drag) return;
   const cal = sch.cal, crit = G.crit && sch.rows.length ? Sched.critical(sch, G.multi) : null;
   const cs = $('cs'), old = org, opx = px, td = Sched.today();
-  px = { d: tall ? 44 : 28, w: 10, m: 3.4 }[zoom];
+  px = tall ? 44 : ZOOM[zoom][1]; const far = px < 5, wide = zoom === 'q' ? 3 : 6; // far：月、季、年；上排只寫年
   let lo = sch.rows.length ? Infinity : Sched.toN(F.start) ?? td, hi = sch.rows.length ? -Infinity : lo;
   for (const r of sch.rows) { lo = Math.min(lo, r.ds); hi = Math.max(hi, r.de); }
-  lo -= 2; // 從最早開始日的前 2 天畫起
+  lo = lead(lo);
   hi = Math.max(hi + Math.ceil((G.time ? 440 : 260) / px), lo + Math.ceil(cs.clientWidth / px) + 1);
   org = lo; end = hi;
   const W = (end - org) * px, H = Math.max((rows.length + (ro ? 0 : 1)) * RH, cs.clientHeight - HH - 1);
   let h1 = '', h2 = '', bg = '', shade = '', prev = '';
   for (let n = org; n < end; n++) {
     const d = new Date(n * 864e5), D = d.getUTCDate(), M = d.getUTCMonth() + 1, Y = d.getUTCFullYear(), x = X(n), w = Sched.dow(n);
-    const big = zoom === 'm' ? `${Y} 年` : `${Y} 年 ${M} 月`;
-    if (big !== prev) { if (n > org || ((zoom === 'm' ? Date.UTC(Y + 1, 0) : Date.UTC(Y, M)) / 864e5 - n) * px > (zoom === 'm' ? 70 : 110)) h1 += `<text x="${x + 6}" y="17">${big}</text>`; if (n > org) h1 += `<path class="g" d="M${x + .5} 0V24"/>`; prev = big; }
+    const big = far ? `${Y} 年` : `${Y} 年 ${M} 月`;
+    if (big !== prev) { if (n > org || ((far ? Date.UTC(Y + 1, 0) : Date.UTC(Y, M)) / 864e5 - n) * px > (far ? 70 : 110)) h1 += `<text x="${x + 6}" y="17">${big}</text>`; if (n > org) h1 += `<path class="g" d="M${x + .5} 0V24"/>`; prev = big; }
     if (zoom === 'd') {
       h2 += `<text class="d${n === td ? ' nw' : cal.name(n) ? ' hd' : ''}" x="${x + px / 2}" y="40"><title>星期${WD[w]}${cal.name(n) ? '，' + esc(cal.name(n)) : ''}</title>${D}</text>`;
       if (tall) { h2 += `<text class="d ap" x="${x + px / 4}" y="58">上</text><text class="d ap" x="${x + px * .75}" y="58">下</text><path class="g" d="M${x + .5} 24V65"/>`; bg += `<path class="g mid" d="M${x + px / 2} 0V${H}"/>`; }
     }
     else if (zoom === 'w' && w === 1) { h2 += `<text class="d" x="${x + 35}" y="40">${M}/${D}</text>`; bg += `<path class="g" d="M${x + .5} 0V${H}"/>`; }
     else if (zoom === 'm' && D === 1) { h2 += `<text class="d" x="${x + 50}" y="40">${M} 月</text>`; bg += `<path class="g" d="M${x + .5} 0V${H}"/>`; }
-    if (zoom !== 'm' && cal.off(n)) shade += `<rect class="offd" x="${x}" width="${px}" height="${H}"/>`;
+    else if ((zoom === 'q' || zoom === 'y') && (n === org || (D === 1 && (M - 1) % wide === 0))) { // 季：第 1–4 季；年：上、下半年
+      const k = Math.floor((M - 1) / wide), stop = (Date.UTC(Y, (k + 1) * wide) / 864e5 - n) * px;
+      if (stop > 50) h2 += `<text class="d" x="${x + stop / 2}" y="40">${zoom === 'q' ? `第 ${k + 1} 季` : k ? '下半年' : '上半年'}</text>`;
+      if (n > org) bg += `<path class="g" d="M${x + .5} 0V${H}"/>`;
+    }
+    if (!far && cal.off(n)) shade += `<rect class="offd" x="${x}" width="${px}" height="${H}"/>`;
   }
-  if (G.hol) for (const [a, b] of cal.runs(org, end, zoom === 'm' ? cal.name : cal.off)) shade += `<path class="hv" d="M${X(a) + .5} 0V${H}M${X(b) + .5} 0V${H}"/>`;
+  if (G.hol && px > 2) for (const [a, b] of cal.runs(org, end, far ? cal.name : cal.off)) shade += `<path class="hv" d="M${X(a) + .5} 0V${H}M${X(b) + .5} 0V${H}"/>`;
   bg = shade + bg;
   $('ch').innerHTML = `<svg width="${W}" height="${HH - 1}">${h1}<path class="g" d="M0 24.5H${W}"/>${h2}</svg>`;
   const at = new Map(rows.map((r, i) => [r.id, i])), Yc = i => i * RH + RH / 2;
@@ -1188,7 +1202,7 @@ function gantt() {
     }
   });
   $('cb').innerHTML = `<svg width="${W}" height="${H}"><defs>${['mk', 'mkc'].map(i => `<marker id="${i}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8Z"/></marker>`).join('')}</defs>${bg}<path class="now"${G.now ? '' : ' visibility="hidden"'} d="M${X(td) + px / 2} 0V${H}"/>${wires}${bars}</svg>`;
-  if (!once && loaded) { once = true; goto(sch.rows.length ? Math.min(...sch.rows.map(r => r.ds)) + cs.clientWidth / 4 / px - 2 : td); }
+  if (!once && loaded) { once = true; if (sch.rows.length) cs.scrollLeft = 0; else goto(td); }
   else if (old !== org && opx === px) cs.scrollLeft += (old - org) * px;
   if (view === 'both') cs.scrollTop = $('gs').scrollTop;
 }
@@ -1321,7 +1335,7 @@ $('bar').addEventListener('click', e => {
   if (E) { endEdit(true); C = cols(); rows = visible(); }
   if (b.dataset.menu) { const o = from === b; hide(); if (!o) { const q = b.getBoundingClientRect(); popup(b.dataset.menu, q.left, q.bottom + 4, b); } return; }
   hide();
-  if (b.dataset.v) setView(b.dataset.v); else if (b.dataset.z) setZoom(b.dataset.z); else A[b.dataset.a]();
+  if (b.dataset.v) setView(b.dataset.v); else A[b.dataset.a]();
   if (!E && !$('dlg').open) focusCell();
 });
 $('sample').onclick = () => {
